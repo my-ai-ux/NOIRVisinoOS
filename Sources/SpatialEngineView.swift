@@ -29,6 +29,10 @@ struct SpatialEngineView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ARSCNView, context: Context) {
+        uiView.contentScaleFactor = settings.isMaxPerformanceMode ? UIScreen.main.scale : 1.5
+        context.coordinator.isMaxPerf = settings.isMaxPerformanceMode
+        context.coordinator.isPCMode = settings.isPCInputMode
+
         context.coordinator.syncEnvironment(settings.environment)
         context.coordinator.syncWindows(openWindows, recenter: recenterTrigger, worldLocked: settings.isWorldLocked6DoF)
 
@@ -48,6 +52,9 @@ struct SpatialEngineView: UIViewRepresentable {
         let handTracker: HandTrackingManager
         @Binding var currentFPS: Int
         weak var arView: ARSCNView?
+        var isMaxPerf: Bool = false
+        var isPCMode: Bool = true
+
         private var windowNodes: [UUID: SCNNode] = [:]
         private var webViews: [UUID: WKWebView] = [:]
         private var envSphereNode: SCNNode?
@@ -69,7 +76,7 @@ struct SpatialEngineView: UIViewRepresentable {
                 lastFPSTime = now
                 DispatchQueue.main.async { self.currentFPS = fps }
             }
-            if frameCount % 2 == 0 {
+            if isMaxPerf || frameCount % 2 == 0 {
                 handTracker.processFrame(frame.capturedImage)
             }
         }
@@ -127,7 +134,6 @@ struct SpatialEngineView: UIViewRepresentable {
 
             for (index, app) in apps.enumerated() {
                 if let existingNode = windowNodes[app.id], let plane = existingNode.geometry as? SCNPlane {
-                    // تحديث الحجم فوراً إذا المستخدم سحب زاوية التكبير/التصغير
                     plane.width = app.width
                     plane.height = app.height
                     continue
@@ -139,9 +145,29 @@ struct SpatialEngineView: UIViewRepresentable {
                 let webView = webViews[app.id] ?? {
                     let config = WKWebViewConfiguration()
                     config.allowsInlineMediaPlayback = true
+                    if isPCMode {
+                        let pcBridgeJS = """
+                        window.addEventListener('keydown', function(e) {
+                            const keyMap = {'KeyW':[0,-1],'ArrowUp':[0,-1],'KeyS':[0,1],'ArrowDown':[0,1],'KeyA':[-1,0],'ArrowLeft':[-1,0],'KeyD':[1,0],'ArrowRight':[1,0]};
+                            if(keyMap[e.code]) {
+                                const cx = window.innerWidth/2 + keyMap[e.code][0]*80;
+                                const cy = window.innerHeight/2 + keyMap[e.code][1]*80;
+                                const el = document.elementFromPoint(cx, cy);
+                                if(el) el.dispatchEvent(new TouchEvent('touchstart', {bubbles:true}));
+                            }
+                            if(e.code === 'Space' || e.code === 'Enter') {
+                                const el = document.elementFromPoint(window.innerWidth/2, window.innerHeight/2);
+                                if(el) el.click();
+                            }
+                        });
+                        """
+                        let script = WKUserScript(source: pcBridgeJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+                        config.userContentController.addUserScript(script)
+                    }
                     let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), configuration: config)
-                    // تفعيل دعم Gamepad API داخل المتصفح للألعاب السحابية
-                    wv.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+                    wv.customUserAgent = isPCMode
+                        ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                        : "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
                     if let url = URL(string: app.url) { wv.load(URLRequest(url: url)) }
                     webViews[app.id] = wv
                     return wv
