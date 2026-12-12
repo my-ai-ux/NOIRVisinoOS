@@ -7,12 +7,14 @@ class HandTrackingManager: ObservableObject {
     @Published var isPinching: Bool = false
     @Published var pinchJustTriggered: Bool = false
     @Published var scrollDeltaY: CGFloat = 0
+    @Published var dragDelta3D: CGPoint = .zero
 
     private let handPoseRequest = VNDetectHumanHandPoseRequest()
     private let processingQueue = DispatchQueue(label: "com.noir.hand.gpu", qos: .userInteractive)
     private var isProcessing = false
     private var wasPinching = false
-    private var lastPinchY: CGFloat?
+    private var lastPinchPoint: CGPoint?
+    private var pinchFrameCount = 0
 
     init() {
         handPoseRequest.maximumHandCount = 1
@@ -34,7 +36,9 @@ class HandTrackingManager: ObservableObject {
                         self.cursorPosition = nil
                         self.isPinching = false
                         self.wasPinching = false
-                        self.lastPinchY = nil
+                        self.lastPinchPoint = nil
+                        self.pinchFrameCount = 0
+                        self.dragDelta3D = .zero
                     }
                     return
                 }
@@ -50,12 +54,26 @@ class HandTrackingManager: ObservableObject {
 
                 let rawX = 1.0 - indexTip.location.y
                 let rawY = 1.0 - indexTip.location.x
+                let currentPt = CGPoint(x: rawX, y: rawY)
 
                 var deltaY: CGFloat = 0
-                if currentlyPinching, let prevY = self.lastPinchY {
-                    deltaY = (rawY - prevY) * 800
+                var drag3D: CGPoint = .zero
+
+                if currentlyPinching {
+                    self.pinchFrameCount += 1
+                    if let prevPt = self.lastPinchPoint {
+                        deltaY = (rawY - prevPt.y) * 800
+                        // إذا استمر المستخدم بالضم لأكثر من 6 إطارات يعتبر سحب حر للنافذة بالهواء
+                        if self.pinchFrameCount > 6 {
+                            drag3D = CGPoint(x: rawX - prevPt.x, y: rawY - prevPt.y)
+                        }
+                    }
+                    self.lastPinchPoint = currentPt
+                } else {
+                    self.pinchFrameCount = 0
+                    self.lastPinchPoint = nil
                 }
-                self.lastPinchY = currentlyPinching ? rawY : nil
+
                 self.wasPinching = currentlyPinching
 
                 DispatchQueue.main.async {
@@ -63,10 +81,11 @@ class HandTrackingManager: ObservableObject {
                         self.cursorPosition = CGPoint(x: prev.x * 0.3 + rawX * 0.7,
                                                       y: prev.y * 0.3 + rawY * 0.7)
                     } else {
-                        self.cursorPosition = CGPoint(x: rawX, y: rawY)
+                        self.cursorPosition = currentPt
                     }
                     self.isPinching = currentlyPinching
                     self.scrollDeltaY = deltaY
+                    self.dragDelta3D = drag3D
                     if justClicked {
                         self.pinchJustTriggered = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
