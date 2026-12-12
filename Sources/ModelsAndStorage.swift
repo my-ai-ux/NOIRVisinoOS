@@ -22,6 +22,12 @@ enum SystemThemeMode: String, CaseIterable {
     }
 }
 
+enum ControllerGlyphStyle: String, CaseIterable {
+    case auto = "تلقائي"
+    case playstation = "سوني (✕ ○ □ △)"
+    case xbox = "إكسبوكس (A B X Y)"
+}
+
 enum VirtualEnvironment: String, CaseIterable, Identifiable {
     case passthrough = "الغرفة الحقيقية (AR)"
     case rainNight = "مطر ليلي 🌧️"
@@ -49,12 +55,14 @@ class SystemSettingsStore: ObservableObject {
     @Published var theme: SystemThemeMode = .charcoalGlass
     @Published var environment: VirtualEnvironment = .passthrough
     @Published var isSoundMuted: Bool = false
-    @Published var isWorldLocked6DoF: Bool = true // true = ثابت بالغرفة (6DoF)، false = يتبع الرأس
+    @Published var isWorldLocked6DoF: Bool = true
     @Published var hideAllHUD: Bool = false
     @Published var showSettingsWindow: Bool = false
     @Published var showAddAppModal: Bool = false
 
-    private var audioPlayer: AVAudioPlayer?
+    @Published var glyphStyle: ControllerGlyphStyle = .auto
+    @Published var isMaxPerformanceMode: Bool = false
+    @Published var isPCInputMode: Bool = true
 
     init() {
         if let data = UserDefaults.standard.data(forKey: "noir_dock_apps"),
@@ -88,9 +96,8 @@ class SystemSettingsStore: ObservableObject {
     }
 
     func updateAmbientAudio() {
-        audioPlayer?.stop()
+        SoundGenerator.shared.stop()
         guard environment != .passthrough && environment != .pureVoid && !isSoundMuted else { return }
-        // توليد صوت مطر/أمواج ناعم برمجياً بدون الحاجة لملفات خارجية
         SoundGenerator.shared.startAmbient(for: environment)
     }
 }
