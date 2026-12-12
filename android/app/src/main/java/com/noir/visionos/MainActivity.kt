@@ -1,7 +1,6 @@
 package com.noir.visionos
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -32,9 +31,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
@@ -50,6 +49,8 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
+data class InstalledPhoneApp(val label: String, val packageName: String)
+
 class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private lateinit var settings: SystemSettingsStore
@@ -57,7 +58,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var handTracker: HandTracker
     private lateinit var sensorManager: SensorManager
 
+    private val eyeContainers = mutableListOf<FrameLayout>()
     private val webViews = mutableListOf<WebView>()
+    private val settingsPanels = mutableListOf<LinearLayout>()
+    private val appsDrawerPanels = mutableListOf<LinearLayout>()
     private val statusViews = mutableListOf<TextView>()
     private val hwBarViews = mutableListOf<TextView>()
     private val cursorViews = mutableListOf<View>()
@@ -66,9 +70,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val keyboardContainers = mutableListOf<LinearLayout>()
     private val hudGroups = mutableListOf<View>()
     private val showHudButtons = mutableListOf<View>()
-    private val resizeHandles = mutableListOf<View>()
 
     private lateinit var rightEyeContainer: FrameLayout
+    private var installedAppsList: List<InstalledPhoneApp> = emptyList()
     private var isStereo = true
     private var ipdPadding = 8
     private var baseYaw: Float? = null
@@ -82,6 +86,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var pinchHoldFrames = 0
     private var frameSkipCounter = 0
     private var isKeyboardVisible = false
+    private var isSettingsPageOpen = false
+    private var isAppsDrawerOpen = false
     private var isArabicKb = true
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -90,6 +96,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
 
         settings = SystemSettingsStore(this)
+        installedAppsList = loadInstalledPhoneApps()
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -113,13 +120,35 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setContentView(rootLayout)
 
         refreshAllDocks()
+        refreshAllSettingsPages()
+        refreshAllAppsDrawers()
         refreshAllKeyboards()
         startHardwareStatusLoop()
         checkPermissionsAndInit()
     }
 
+    private fun loadInstalledPhoneApps(): List<InstalledPhoneApp> {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN, null).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
+        return pm.queryIntentActivities(intent, 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .map { InstalledPhoneApp(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+            .sortedBy { it.label }
+    }
+
+    private fun createGlassDrawable(corner: Float = 44f, alphaHex: String = "CC"): GradientDrawable {
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.parseColor("#${alphaHex}1C1C26"), Color.parseColor("#${alphaHex}0E0E14"))
+        ).apply {
+            cornerRadius = corner
+            setStroke(2, Color.parseColor("#55FFFFFF"))
+        }
+    }
+
     private fun createEyeViewport(): FrameLayout {
         val container = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        eyeContainers.add(container)
 
         val previewView = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
@@ -134,6 +163,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         envOverlays.add(envView)
         container.addView(envView, FrameLayout.LayoutParams(-1, -1))
 
+        // نافذة العرض الرئيسية 3D
         val webView = WebView(this).apply {
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             settings.javaScriptEnabled = true
@@ -142,46 +172,30 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             webViewClient = WebViewClient()
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                cornerRadius = 36f
-                setColor(Color.parseColor("#EE14141A"))
-            }
+            background = createGlassDrawable(42f, "EE")
         }
         webViews.add(webView)
         container.addView(webView, FrameLayout.LayoutParams(settings.windowWidth, settings.windowHeight, Gravity.CENTER))
 
-        val resizeHandle = TextView(this).apply {
-            text = "⤢"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            gravity = Gravity.CENTER
+        // صفحة الإعدادات الزجاجية العائمة iOS 27 Glass (بدل القائمة المنبثقة!)
+        val settingsPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 22, 28, 22)
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#CC9333EA"))
-            }
-            var startX = 0f
-            var startY = 0f
-            setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> { startX = event.rawX; startY = event.rawY; true }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - startX).toInt()
-                        val dy = (event.rawY - startY).toInt()
-                        startX = event.rawX; startY = event.rawY
-                        resizeWindows(dx, dy)
-                        true
-                    }
-                    else -> false
-                }
-            }
+            background = createGlassDrawable(48f, "E8")
         }
-        resizeHandles.add(resizeHandle)
-        hudGroups.add(resizeHandle)
-        container.addView(resizeHandle, FrameLayout.LayoutParams(64, 64, Gravity.BOTTOM or Gravity.END).apply {
-            bottomMargin = 130
-            marginEnd = 50
-        })
+        settingsPanels.add(settingsPage)
+        container.addView(settingsPage, FrameLayout.LayoutParams(720, 460, Gravity.CENTER))
+
+        // درج تطبيقات الجوال المثبتة (بدون روابط)
+        val appsDrawer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 18, 24, 18)
+            visibility = View.GONE
+            background = createGlassDrawable(44f, "E6")
+        }
+        appsDrawerPanels.add(appsDrawer)
+        container.addView(appsDrawer, FrameLayout.LayoutParams(680, 420, Gravity.CENTER))
 
         // لوحة المفاتيح العائمة
         val kbBox = LinearLayout(this).apply {
@@ -189,16 +203,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(16, 12, 16, 12)
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                cornerRadius = 36f
-                setColor(Color.parseColor("#EE181822"))
-            }
+            background = createGlassDrawable(38f, "EE")
         }
         keyboardContainers.add(kbBox)
         container.addView(kbBox, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = 125
+            bottomMargin = 128
         })
 
+        // الشريط العلوي
         val topStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -208,11 +220,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             text = "12:00 • 📶 • 🔋100%"
             setTextColor(Color.WHITE)
             textSize = 10f
-            setPadding(22, 8, 22, 8)
-            background = GradientDrawable().apply {
-                cornerRadius = 50f
-                setColor(Color.parseColor("#BB14141C"))
-            }
+            setPadding(24, 8, 24, 8)
+            background = createGlassDrawable(50f, "BB")
         }
         hwBarViews.add(hwBar)
         topStack.addView(hwBar)
@@ -227,10 +236,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setTextColor(Color.WHITE)
             textSize = 10.5f
             setPadding(22, 8, 22, 8)
-            background = GradientDrawable().apply {
-                cornerRadius = 50f
-                setColor(Color.parseColor("#AA1C1C24"))
-            }
+            background = createGlassDrawable(50f, "AA")
         }
         statusViews.add(statusText)
         voiceRow.addView(statusText)
@@ -254,10 +260,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setTextColor(Color.WHITE)
             textSize = 10f
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                cornerRadius = 40f
-                setColor(Color.parseColor("#66000000"))
-            }
+            background = createGlassDrawable(40f, "88")
             setOnClickListener { setHudVisibility(true) }
         }
         showHudButtons.add(showHudBtn)
@@ -266,17 +269,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             marginEnd = 24
         })
 
+        // القائمة السفلية الزجاجية بنمط iOS 27
         val dock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(16, 10, 16, 10)
-            background = GradientDrawable().apply {
-                cornerRadius = 60f
-                setColor(Color.parseColor("#BB1C1C24"))
-            }
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(20, 10, 20, 10)
+            background = createGlassDrawable(56f, "CC")
         }
         dockContainers.add(dock)
         hudGroups.add(dock)
-        container.addView(dock, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 20 })
+        container.addView(dock, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 18 })
 
         val cursor = View(this).apply {
             visibility = View.GONE
@@ -287,9 +289,183 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         }
         cursorViews.add(cursor)
-        container.addView(cursor, FrameLayout.LayoutParams(34, 34))
+        container.addView(cursor, FrameLayout.LayoutParams(36, 36))
 
         return container
+    }
+
+    private fun refreshAllDocks() {
+        dockContainers.forEach { dock ->
+            dock.removeAllViews()
+
+            // أول 4 تطبيقات مثبتة على جوالك مباشرة
+            installedAppsList.take(4).forEach { phoneApp ->
+                val btn = Button(this).apply {
+                    text = phoneApp.label.take(9)
+                    setTextColor(Color.WHITE)
+                    textSize = 10f
+                    setPadding(14, 6, 14, 6)
+                    minWidth = 0
+                    minimumWidth = 0
+                    background = createGlassDrawable(30f, "66")
+                    setOnClickListener { launchInstalledApp(phoneApp.packageName) }
+                }
+                dock.addView(btn)
+            }
+
+            // زر عرض كل تطبيقات الجوال المثبتة (بدون روابط)
+            val allAppsBtn = Button(this).apply {
+                text = "📱 التطبيقات"
+                setTextColor(Color.WHITE)
+                textSize = 10.5f
+                setPadding(16, 6, 16, 6)
+                background = createGlassDrawable(30f, "99")
+                setOnClickListener {
+                    isAppsDrawerOpen = !isAppsDrawerOpen
+                    isSettingsPageOpen = false
+                    refreshAllAppsDrawers()
+                    refreshAllSettingsPages()
+                }
+            }
+            dock.addView(allAppsBtn)
+
+            // زر الكيبورد العائم
+            val kbBtn = Button(this).apply {
+                text = "⌨️"
+                textSize = 13f
+                setPadding(12, 6, 12, 6)
+                minWidth = 0
+                minimumWidth = 0
+                background = createGlassDrawable(30f, "66")
+                setOnClickListener {
+                    isKeyboardVisible = !isKeyboardVisible
+                    refreshAllKeyboards()
+                }
+            }
+            dock.addView(kbBtn)
+
+            // زر الإعدادات (يفتح صفحة زجاجية طافية في الغرفة!)
+            val settingsBtn = Button(this).apply {
+                text = "⚙️ الإعدادات"
+                setTextColor(Color.WHITE)
+                textSize = 10.5f
+                setPadding(16, 6, 16, 6)
+                background = createGlassDrawable(30f, "99")
+                setOnClickListener {
+                    isSettingsPageOpen = !isSettingsPageOpen
+                    isAppsDrawerOpen = false
+                    refreshAllSettingsPages()
+                    refreshAllAppsDrawers()
+                }
+            }
+            dock.addView(settingsBtn)
+        }
+    }
+
+    private fun refreshAllAppsDrawers() {
+        appsDrawerPanels.forEach { panel ->
+            panel.removeAllViews()
+            panel.visibility = if (isAppsDrawerOpen) View.VISIBLE else View.GONE
+
+            val header = TextView(this).apply {
+                text = "📱 تطبيقات الجوال المثبتة (اضغط بيدك في الهواء للفتح)"
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setPadding(0, 0, 0, 12)
+            }
+            panel.addView(header)
+
+            val scroll = ScrollView(this)
+            val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+            installedAppsList.forEach { app ->
+                val rowBtn = Button(this).apply {
+                    text = "▶  ${app.label}"
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setTextColor(Color.WHITE)
+                    textSize = 12f
+                    setPadding(20, 12, 20, 12)
+                    background = createGlassDrawable(24f, "55")
+                    setOnClickListener {
+                        isAppsDrawerOpen = false
+                        refreshAllAppsDrawers()
+                        launchInstalledApp(app.packageName)
+                    }
+                }
+                listBox.addView(rowBtn)
+            }
+            scroll.addView(listBox)
+            panel.addView(scroll)
+        }
+    }
+
+    private fun refreshAllSettingsPages() {
+        settingsPanels.forEach { panel ->
+            panel.removeAllViews()
+            panel.visibility = if (isSettingsPageOpen) View.VISIBLE else View.GONE
+
+            val title = TextView(this).apply {
+                text = "⚙️ إعدادات NOIR Vision (iOS 27 Glass)"
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                setPadding(0, 0, 0, 14)
+            }
+            panel.addView(title)
+
+            val scroll = ScrollView(this)
+            val itemsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+            fun addGlassSettingButton(label: String, onClick: () -> Unit) {
+                val btn = Button(this).apply {
+                    text = label
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setTextColor(Color.WHITE)
+                    textSize = 12f
+                    setPadding(20, 14, 20, 14)
+                    background = createGlassDrawable(26f, "66")
+                    setOnClickListener {
+                        onClick()
+                        refreshAllSettingsPages()
+                    }
+                }
+                itemsBox.addView(btn)
+            }
+
+            addGlassSettingButton("⚡ القوة الكاملة: ${if (settings.isMaxPerformance) "مفعّلة (يُنصح بالشاحن ⚠️)" else "متوازنة"}") {
+                settings.isMaxPerformance = !settings.isMaxPerformance
+            }
+            addGlassSettingButton("🎮 أزرار اليد: ${settings.glyphMode} (تلقائي / سوني / إكسبوكس)") {
+                settings.glyphMode = when (settings.glyphMode) { "AUTO" -> "SONY"; "SONY" -> "XBOX"; else -> "AUTO" }
+                updateHardwareStatusBar()
+            }
+            addGlassSettingButton("🖥️ وضع PC (ماوس وكيبورد لجميع الألعاب): ${if (settings.isPCMode) "مفعّل ✅" else "معطّل"}") {
+                settings.isPCMode = !settings.isPCMode
+            }
+            addGlassSettingButton("🚶 حماية المشي (فتح الكاميرا تلقائياً): ${if (settings.safetyBoundaryEnabled) "مفعّلة ✅" else "معطّلة"}") {
+                settings.safetyBoundaryEnabled = !settings.safetyBoundaryEnabled
+            }
+            addGlassSettingButton("📍 التتبع: ${if (settings.isWorldLocked) "ثابت بالغرفة (6DoF)" else "يتبع نظرك"}") {
+                settings.isWorldLocked = !settings.isWorldLocked
+                baseYaw = null; basePitch = null; manualOffsetX = 0f; manualOffsetY = 0f
+            }
+            addGlassSettingButton("👓 تعديل المسافة بين العدستين (IPD)") {
+                ipdPadding = if (ipdPadding > 60) 0 else ipdPadding + 16
+                rightEyeContainer.setPadding(ipdPadding, 0, 0, 0)
+            }
+            addGlassSettingButton("❌ إغلاق صفحة الإعدادات") {
+                isSettingsPageOpen = false
+            }
+
+            scroll.addView(itemsBox)
+            panel.addView(scroll)
+        }
+    }
+
+    private fun launchInstalledApp(pkgName: String) {
+        val launchIntent = packageManager.getLaunchIntentForPackage(pkgName)
+        if (launchIntent != null) {
+            startActivity(launchIntent)
+        }
     }
 
     private fun refreshAllKeyboards() {
@@ -319,10 +495,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                         setTextColor(Color.WHITE)
                         textSize = 11f
                         setPadding(8, 2, 8, 2)
-                        minWidth = 44
-                        minimumWidth = 44
-                        minHeight = 52
-                        minimumHeight = 52
+                        minWidth = 44; minimumWidth = 44
+                        minHeight = 52; minimumHeight = 52
                         setBackgroundColor(Color.parseColor("#33FFFFFF"))
                         setOnClickListener { injectTextToWeb(key) }
                     }
@@ -332,34 +506,26 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
 
             val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val langBtn = Button(this).apply {
+            bottomRow.addView(Button(this).apply {
                 text = if (isArabicKb) "EN" else "عربي"
-                setTextColor(Color.WHITE)
-                textSize = 10f
+                setTextColor(Color.WHITE); textSize = 10f
                 setOnClickListener { isArabicKb = !isArabicKb; refreshAllKeyboards() }
-            }
-            val spaceBtn = Button(this).apply {
+            })
+            bottomRow.addView(Button(this).apply {
                 text = "مسافة"
-                setTextColor(Color.WHITE)
-                textSize = 10f
+                setTextColor(Color.WHITE); textSize = 10f
                 setOnClickListener { injectTextToWeb(" ") }
-            }
-            val backBtn = Button(this).apply {
+            })
+            bottomRow.addView(Button(this).apply {
                 text = "⌫"
-                setTextColor(Color.parseColor("#FF6B6B"))
-                textSize = 12f
+                setTextColor(Color.parseColor("#FF6B6B")); textSize = 12f
                 setOnClickListener { injectTextToWeb("BACKSPACE") }
-            }
-            val enterBtn = Button(this).apply {
+            })
+            bottomRow.addView(Button(this).apply {
                 text = "↵"
-                setTextColor(Color.parseColor("#C084FC"))
-                textSize = 12f
+                setTextColor(Color.parseColor("#C084FC")); textSize = 12f
                 setOnClickListener { injectTextToWeb("ENTER") }
-            }
-            bottomRow.addView(langBtn)
-            bottomRow.addView(spaceBtn)
-            bottomRow.addView(backBtn)
-            bottomRow.addView(enterBtn)
+            })
             box.addView(bottomRow)
         }
     }
@@ -436,280 +602,32 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         return if (mode == "SONY") "✕ ○ □ △" else "A B X Y"
     }
 
-    private fun refreshAllDocks() {
-        val bgColor = if (settings.isDarkTheme) Color.parseColor("#BB1C1C24") else Color.parseColor("#DDF2F4F8")
-        val textColor = if (settings.isDarkTheme) Color.WHITE else Color.BLACK
-
-        dockContainers.forEach { dock ->
-            dock.removeAllViews()
-            dock.background = GradientDrawable().apply {
-                cornerRadius = 60f
-                setColor(bgColor)
-            }
-
-            for (app in settings.customApps) {
-                val btn = Button(this).apply {
-                    text = app.title
-                    setTextColor(textColor)
-                    textSize = 10f
-                    setPadding(10, 0, 10, 0)
-                    minWidth = 0
-                    minimumWidth = 0
-                    setBackgroundColor(Color.TRANSPARENT)
-                    setOnClickListener { openUrlInEyes(app.url) }
-                    setOnLongClickListener {
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("حذف ${app.title}؟")
-                            .setPositiveButton("حذف") { _, _ ->
-                                settings.removeApp(app)
-                                refreshAllDocks()
-                            }
-                            .setNegativeButton("إلغاء", null)
-                            .show()
-                        true
-                    }
-                }
-                dock.addView(btn)
-            }
-
-            val kbBtn = Button(this).apply {
-                text = "⌨️"
-                textSize = 13f
-                setPadding(10, 0, 10, 0)
-                minWidth = 0
-                minimumWidth = 0
-                setBackgroundColor(Color.TRANSPARENT)
-                setOnClickListener {
-                    isKeyboardVisible = !isKeyboardVisible
-                    refreshAllKeyboards()
-                }
-            }
-            dock.addView(kbBtn)
-
-            val addBtn = Button(this).apply {
-                text = "+"
-                setTextColor(Color.parseColor("#A855F7"))
-                textSize = 14f
-                setPadding(12, 0, 12, 0)
-                minWidth = 0
-                minimumWidth = 0
-                setBackgroundColor(Color.TRANSPARENT)
-                setOnClickListener { showAddAppDialog() }
-            }
-            dock.addView(addBtn)
-
-            val settingsBtn = Button(this).apply {
-                text = "⚙️"
-                textSize = 13f
-                setPadding(10, 0, 10, 0)
-                minWidth = 0
-                minimumWidth = 0
-                setBackgroundColor(Color.TRANSPARENT)
-                setOnClickListener { showSystemSettingsDialog() }
-            }
-            dock.addView(settingsBtn)
-        }
-    }
-
-    private fun showAddAppDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 10)
-        }
-        val nameInput = EditText(this).apply { hint = "اسم التطبيق أو اللعبة" }
-        val urlInput = EditText(this).apply { hint = "الرابط (مثلاً: play.geforcenow.com)" }
-        layout.addView(nameInput)
-        layout.addView(urlInput)
-
-        AlertDialog.Builder(this)
-            .setTitle("إضافة للشريط السفلي")
-            .setView(layout)
-            .setPositiveButton("إضافة") { _, _ ->
-                val name = nameInput.text.toString()
-                val url = urlInput.text.toString()
-                if (name.isNotEmpty() && url.isNotEmpty()) {
-                    settings.addApp(name, url)
-                    refreshAllDocks()
-                }
-            }
-            .setNegativeButton("إلغاء", null)
-            .show()
-    }
-
-    private fun showSystemSettingsDialog() {
-        val options = arrayOf(
-            "⚡ القوة الكاملة: ${if (settings.isMaxPerformance) "مفعّلة (يُنصح بالشاحن ⚠️)" else "متوازنة"}",
-            "🚶 حماية المشي (فتح الكاميرا تلقائياً): ${if (settings.safetyBoundaryEnabled) "مفعّلة ✅" else "معطّلة"}",
-            "🎮 الألعاب والتحكم (أزرار سوني/إكسبوكس + وضع PC)",
-            "📍 التتبع: ${if (settings.isWorldLocked) "ثابت بالغرفة (6DoF)" else "يتبع نظرك دائماً"}",
-            "🎨 المظهر: ${if (settings.isDarkTheme) "داكن فحمي (Charcoal)" else "أبيض زجاجي (Light)"}",
-            "🌌 البيئة: ${settings.currentEnv.label}",
-            "🔊 الصوت المحيطي: ${if (settings.isSoundMuted) "مكتوم 🔇" else "يعمل 🔊"}",
-            "🎯 توسيط النوافذ أمامي",
-            "👓 تعديل المسافة بين العدستين (IPD)",
-            "📱 تبديل وضع النظارة / شاشة كاملة",
-            "❌ إغلاق النوافذ المفتوحة"
-        )
-
-        AlertDialog.Builder(this)
-            .setTitle("إعدادات نظام NOIR Vision")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> {
-                        settings.isMaxPerformance = !settings.isMaxPerformance
-                        if (settings.isMaxPerformance) {
-                            AlertDialog.Builder(this)
-                                .setTitle("تم تفعيل وضع القوة الكاملة ⚡")
-                                .setMessage("تنبيه: هذا الوضع يستهلك البطارية بسرعة ويرفع حرارة الجهاز، يُنصح بتوصيل الجوال بالشاحن أثناء اللعب.")
-                                .setPositiveButton("حسناً", null)
-                                .show()
-                        }
-                    }
-                    1 -> settings.safetyBoundaryEnabled = !settings.safetyBoundaryEnabled
-                    2 -> showGamingAndControlsDialog()
-                    3 -> {
-                        settings.isWorldLocked = !settings.isWorldLocked
-                        baseYaw = null; basePitch = null; manualOffsetX = 0f; manualOffsetY = 0f
-                    }
-                    4 -> {
-                        settings.isDarkTheme = !settings.isDarkTheme
-                        refreshAllDocks()
-                    }
-                    5 -> showEnvironmentPicker()
-                    6 -> {
-                        settings.isSoundMuted = !settings.isSoundMuted
-                        if (settings.isSoundMuted) settings.stopAudio() else settings.updateAmbientAudio()
-                    }
-                    7 -> { baseYaw = null; basePitch = null; manualOffsetX = 0f; manualOffsetY = 0f }
-                    8 -> {
-                        ipdPadding = if (ipdPadding > 60) 0 else ipdPadding + 16
-                        rightEyeContainer.setPadding(ipdPadding, 0, 0, 0)
-                    }
-                    9 -> {
-                        isStereo = !isStereo
-                        rightEyeContainer.visibility = if (isStereo) View.VISIBLE else View.GONE
-                    }
-                    10 -> closeAllWindows()
-                }
-            }
-            .show()
-    }
-
-    private fun showGamingAndControlsDialog() {
-        val gamingOptions = arrayOf(
-            "شكل أزرار اليد: ${settings.glyphMode} (اضغط للتبديل: تلقائي / سوني / إكسبوكس)",
-            "وضع PC (ماوس وكيبورد لجميع الألعاب): ${if (settings.isPCMode) "مفعّل ✅" else "معطّل"}"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("صفحة الألعاب والتحكم 🎮")
-            .setItems(gamingOptions) { _, idx ->
-                if (idx == 0) {
-                    settings.glyphMode = when (settings.glyphMode) {
-                        "AUTO" -> "SONY"
-                        "SONY" -> "XBOX"
-                        else -> "AUTO"
-                    }
-                    updateHardwareStatusBar()
-                } else {
-                    settings.isPCMode = !settings.isPCMode
-                }
-            }
-            .show()
-    }
-
-    private fun showEnvironmentPicker() {
-        val envs = VirtualEnv.values()
-        val labels = envs.map { it.label }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("اختر البيئة الخلفية والصوت")
-            .setItems(labels) { _, index ->
-                settings.currentEnv = envs[index]
-                envOverlays.forEach {
-                    if (settings.currentEnv == VirtualEnv.PASSTHROUGH) {
-                        it.visibility = View.GONE
-                    } else {
-                        it.visibility = View.VISIBLE
-                        it.setBackgroundColor(settings.currentEnv.bgColor)
-                    }
-                }
-                settings.updateAmbientAudio()
-            }
-            .show()
-    }
-
     private fun setHudVisibility(visible: Boolean) {
         settings.hideAllHUD = !visible
         hudGroups.forEach { it.visibility = if (visible) View.VISIBLE else View.GONE }
         showHudButtons.forEach { it.visibility = if (visible) View.GONE else View.VISIBLE }
         if (!visible) {
             isKeyboardVisible = false
+            isSettingsPageOpen = false
+            isAppsDrawerOpen = false
             refreshAllKeyboards()
-        }
-        if (visible && webViews.firstOrNull()?.visibility != View.VISIBLE) {
-            resizeHandles.forEach { it.visibility = View.GONE }
-        }
-    }
-
-    private fun resizeWindows(dx: Int, dy: Int) {
-        settings.windowWidth = (settings.windowWidth + dx).coerceIn(420, 1100)
-        settings.windowHeight = (settings.windowHeight + dy).coerceIn(280, 750)
-        webViews.forEach { wv ->
-            val params = wv.layoutParams
-            params.width = settings.windowWidth
-            params.height = settings.windowHeight
-            wv.layoutParams = params
+            refreshAllSettingsPages()
+            refreshAllAppsDrawers()
         }
     }
 
-    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if (event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK) {
-            val lx = event.getAxisValue(MotionEvent.AXIS_X)
-            val ly = event.getAxisValue(MotionEvent.AXIS_Y)
-            if (Math.abs(lx) > 0.15f || Math.abs(ly) > 0.15f) {
-                cursorX = (cursorX + lx * 0.025f).coerceIn(0.05f, 0.95f)
-                cursorY = (cursorY + ly * 0.025f).coerceIn(0.05f, 0.95f)
-                updateCursorPosition(PointF(cursorX, cursorY), false)
-            }
-            return true
-        }
-        return super.onGenericMotionEvent(event)
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (settings.isPCMode && event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP -> { cursorY = (cursorY - 0.04f).coerceIn(0.05f, 0.95f); simulateClickAtCursor(); return true }
-                KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_DPAD_DOWN -> { cursorY = (cursorY + 0.04f).coerceIn(0.05f, 0.95f); simulateClickAtCursor(); return true }
-                KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT -> { cursorX = (cursorX - 0.04f).coerceIn(0.05f, 0.95f); simulateClickAtCursor(); return true }
-                KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT -> { cursorX = (cursorX + 0.04f).coerceIn(0.05f, 0.95f); simulateClickAtCursor(); return true }
-                KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER -> { simulateClickAtCursor(); return true }
-            }
-        }
-        return super.dispatchKeyEvent(event)
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (event.source and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_BUTTON_A -> { simulateClickAtCursor(); return true }
-                KeyEvent.KEYCODE_BUTTON_B -> { closeAllWindows(); return true }
-            }
-        }
-        return super.onKeyDown(keyCode, event)
-    }
-
-    private fun simulateClickAtCursor() {
-        webViews.forEach { wv ->
-            if (wv.visibility == View.VISIBLE) {
-                val x = cursorX * wv.width
-                val y = cursorY * wv.height
-                val down = MotionEvent.obtain(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), MotionEvent.ACTION_DOWN, x, y, 0)
-                val up = MotionEvent.obtain(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0)
-                wv.dispatchTouchEvent(down)
-                wv.dispatchTouchEvent(up)
-                down.recycle()
-                up.recycle()
-            }
+    /// إرسال لمسة هوائية حقيقية للنظام تضغط على القائمة السفلية والإعدادات وأي زر قدامك!
+    private fun simulateGlobalAirTouch() {
+        eyeContainers.forEach { container ->
+            val x = cursorX * container.width
+            val y = cursorY * container.height
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = MotionEvent.obtain(now, now + 30, MotionEvent.ACTION_UP, x, y, 0)
+            container.dispatchTouchEvent(down)
+            container.dispatchTouchEvent(up)
+            down.recycle()
+            up.recycle()
         }
     }
 
@@ -717,6 +635,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
             if (!settings.isWorldLocked) {
                 webViews.forEach { it.translationX = manualOffsetX; it.translationY = manualOffsetY }
+                settingsPanels.forEach { it.translationX = manualOffsetX; it.translationY = manualOffsetY }
                 return
             }
             val rotMatrix = FloatArray(9)
@@ -733,22 +652,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val deltaX = (yaw - (baseYaw ?: 0f)) * -18f
             val deltaY = (pitch - (basePitch ?: 0f)) * 18f
 
-            webViews.forEach {
-                it.translationX = deltaX + manualOffsetX
-                it.translationY = deltaY + manualOffsetY
-            }
+            webViews.forEach { it.translationX = deltaX + manualOffsetX; it.translationY = deltaY + manualOffsetY }
+            settingsPanels.forEach { it.translationX = deltaX + manualOffsetX; it.translationY = deltaY + manualOffsetY }
         } else if (event.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) {
-            // حماية المشي: كشف الحركة الجسدية القوية وإظهار الكاميرا الحقيقية
             if (settings.safetyBoundaryEnabled && settings.currentEnv != VirtualEnv.PASSTHROUGH) {
                 val acc = sqrt(event.values[0] * event.values[0] + event.values[1] * event.values[1] + event.values[2] * event.values[2])
-                if (acc > 2.4f) {
-                    envOverlays.forEach { it.visibility = View.GONE }
-                } else if (acc < 0.6f) {
-                    envOverlays.forEach {
-                        it.visibility = View.VISIBLE
-                        it.setBackgroundColor(settings.currentEnv.bgColor)
-                    }
-                }
+                if (acc > 2.4f) envOverlays.forEach { it.visibility = View.GONE }
+                else if (acc < 0.6f) envOverlays.forEach { it.visibility = View.VISIBLE; it.setBackgroundColor(settings.currentEnv.bgColor) }
             }
         }
     }
@@ -763,14 +673,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             it.visibility = View.VISIBLE
             it.loadUrl(url)
         }
-        if (!settings.hideAllHUD) {
-            resizeHandles.forEach { it.visibility = View.VISIBLE }
-        }
     }
 
     private fun closeAllWindows() {
         webViews.forEach { it.visibility = View.GONE }
-        resizeHandles.forEach { it.visibility = View.GONE }
+        isSettingsPageOpen = false
+        isAppsDrawerOpen = false
+        refreshAllSettingsPages()
+        refreshAllAppsDrawers()
     }
 
     private fun updateCursorPosition(point: PointF?, pinching: Boolean) {
@@ -854,7 +764,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     }
                 }
                 updateCursorPosition(point, pinching)
-                if (justClicked) simulateClickAtCursor()
+                if (justClicked) simulateGlobalAirTouch()
             }
         }
 
@@ -871,14 +781,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     "OPEN_URL" -> payload?.let { openUrlInEyes(it) }
                     "CLOSE_ALL" -> closeAllWindows()
                     "HIDE_HUD" -> setHudVisibility(false)
-                    "ENV_RAIN" -> {
-                        settings.currentEnv = VirtualEnv.RAIN_NIGHT
-                        envOverlays.forEach {
-                            it.visibility = View.VISIBLE
-                            it.setBackgroundColor(settings.currentEnv.bgColor)
-                        }
-                        settings.updateAmbientAudio()
-                    }
                 }
             }
         )
