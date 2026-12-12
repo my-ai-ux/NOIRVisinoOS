@@ -3,6 +3,8 @@ package com.noir.visionos
 import android.Manifest
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PointF
@@ -11,8 +13,14 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.input.InputManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.InputDevice
@@ -36,6 +44,9 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
@@ -47,6 +58,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private val webViews = mutableListOf<WebView>()
     private val statusViews = mutableListOf<TextView>()
+    private val hwBarViews = mutableListOf<TextView>()
     private val cursorViews = mutableListOf<View>()
     private val envOverlays = mutableListOf<View>()
     private val dockContainers = mutableListOf<LinearLayout>()
@@ -61,14 +73,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var basePitch: Float? = null
     private var cursorX = 0.5f
     private var cursorY = 0.5f
+    private var frameSkipCounter = 0
     private val cameraExecutor = Executors.newSingleThreadExecutor()
+    private val uiHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         settings = SystemSettingsStore(this)
 
-        // أقصى تردد للشاشة (120Hz / 144Hz) + إبقاء الشاشة شغالة
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             display?.supportedModes?.maxByOrNull { it.refreshRate }?.let { maxMode ->
@@ -91,20 +104,19 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setContentView(rootLayout)
 
         refreshAllDocks()
+        startHardwareStatusLoop()
         checkPermissionsAndInit()
     }
 
     private fun createEyeViewport(): FrameLayout {
         val container = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
-        // 1. بث الكاميرا الحقيقية
         val previewView = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
         }
         container.addView(previewView, FrameLayout.LayoutParams(-1, -1))
         startCamera(previewView)
 
-        // 2. طبقة البيئات الافتراضية (مطر، فضاء، شاطئ، سكون فحمي)
         val envView = View(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             visibility = View.GONE
@@ -112,7 +124,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         envOverlays.add(envView)
         container.addView(envView, FrameLayout.LayoutParams(-1, -1))
 
-        // 3. نافذة التطبيقات والألعاب العائمة (تسريع GPU كامل)
         val webView = WebView(this).apply {
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             settings.javaScriptEnabled = true
@@ -129,7 +140,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         webViews.add(webView)
         container.addView(webView, FrameLayout.LayoutParams(settings.windowWidth, settings.windowHeight, Gravity.CENTER))
 
-        // 4. مقبض التكبير والتصغير في الزاوية السفلية
         val resizeHandle = TextView(this).apply {
             text = "⤢"
             setTextColor(Color.WHITE)
@@ -144,16 +154,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             var startY = 0f
             setOnTouchListener { _, event ->
                 when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        startX = event.rawX
-                        startY = event.rawY
-                        true
-                    }
+                    MotionEvent.ACTION_DOWN -> { startX = event.rawX; startY = event.rawY; true }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = (event.rawX - startX).toInt()
                         val dy = (event.rawY - startY).toInt()
-                        startX = event.rawX
-                        startY = event.rawY
+                        startX = event.rawX; startY = event.rawY
                         resizeWindows(dx, dy)
                         true
                     }
@@ -168,8 +173,26 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             marginEnd = 50
         })
 
-        // 5. شريط الحالة العلوي + زر إخفاء الواجهة
-        val topBar = LinearLayout(this).apply {
+        // الشريط العلوي المتكامل (الساعة + الشبكة + البطارية + اليد/الماوس + الصوت)
+        val topStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        val hwBar = TextView(this).apply {
+            text = "12:00 • 📶 • 🔋100%"
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            setPadding(22, 8, 22, 8)
+            background = GradientDrawable().apply {
+                cornerRadius = 50f
+                setColor(Color.parseColor("#BB14141C"))
+            }
+        }
+        hwBarViews.add(hwBar)
+        topStack.addView(hwBar)
+
+        val voiceRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -177,30 +200,30 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val statusText = TextView(this).apply {
             text = "قل: NOIR شغل"
             setTextColor(Color.WHITE)
-            textSize = 11f
-            setPadding(24, 10, 24, 10)
+            textSize = 10.5f
+            setPadding(22, 8, 22, 8)
             background = GradientDrawable().apply {
                 cornerRadius = 50f
                 setColor(Color.parseColor("#AA1C1C24"))
             }
         }
         statusViews.add(statusText)
-        topBar.addView(statusText)
+        voiceRow.addView(statusText)
 
         val hideBtn = Button(this).apply {
             text = "👁"
-            textSize = 12f
+            textSize = 11f
             minWidth = 0
             minimumWidth = 0
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { setHudVisibility(false) }
         }
-        topBar.addView(hideBtn)
+        voiceRow.addView(hideBtn)
+        topStack.addView(voiceRow)
 
-        hudGroups.add(topBar)
-        container.addView(topBar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 20 })
+        hudGroups.add(topStack)
+        container.addView(topStack, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 14 })
 
-        // زر صغير يظهر فقط عند إخفاء الواجهة لإرجاعها
         val showHudBtn = Button(this).apply {
             text = "👁 إظهار"
             setTextColor(Color.WHITE)
@@ -218,7 +241,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             marginEnd = 24
         })
 
-        // 6. الشريط السفلي المخصص (Dock)
         val dock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(16, 10, 16, 10)
@@ -231,7 +253,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         hudGroups.add(dock)
         container.addView(dock, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 20 })
 
-        // 7. مؤشر اليد ويد السوني
         val cursor = View(this).apply {
             visibility = View.GONE
             background = GradientDrawable().apply {
@@ -246,6 +267,70 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         return container
     }
 
+    private fun startHardwareStatusLoop() {
+        val runnable = object : Runnable {
+            override fun run() {
+                updateHardwareStatusBar()
+                uiHandler.postDelayed(this, 3000)
+            }
+        }
+        uiHandler.post(runnable)
+    }
+
+    private fun updateHardwareStatusBar() {
+        val time = SimpleDateFormat("h:mm a", Locale.US).format(Date())
+
+        val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val batLevel = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val batIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        val batStr = if (isCharging) "⚡$batLevel%" else "🔋$batLevel%"
+
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        val netStr = when {
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "WiFi 📶"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "5G 📶"
+            else -> "Offline"
+        }
+
+        val im = getSystemService(Context.INPUT_SERVICE) as InputManager
+        var gamepadInfo = ""
+        var mouseConnected = false
+        var kbConnected = false
+
+        for (id in im.inputDeviceIds) {
+            val dev = im.getInputDevice(id) ?: continue
+            val src = dev.sources
+            if (src and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD) {
+                val glyphs = getActiveGlyphs(dev.name)
+                val devBat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dev.batteryState.isPresent) {
+                    " ${(dev.batteryState.capacity * 100).toInt()}%"
+                } else ""
+                gamepadInfo = " | 🎮 $glyphs$devBat"
+            }
+            if (src and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE) mouseConnected = true
+            if (src and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD && !dev.isVirtual) kbConnected = true
+        }
+
+        val peripherals = (if (mouseConnected) " 🖱️" else "") + (if (kbConnected) " ⌨️" else "")
+        val fullText = "$time • $netStr • $batStr$gamepadInfo$peripherals"
+
+        hwBarViews.forEach { tv ->
+            tv.text = fullText
+            tv.setTextColor(if (batLevel <= 20 && !isCharging) Color.parseColor("#FF5252") else Color.WHITE)
+        }
+    }
+
+    private fun getActiveGlyphs(deviceName: String): String {
+        val mode = if (settings.glyphMode == "AUTO") {
+            val n = deviceName.lowercase()
+            if (n.contains("sony") || n.contains("dualsense") || n.contains("dualshock") || n.contains("wireless controller")) "SONY" else "XBOX"
+        } else settings.glyphMode
+        return if (mode == "SONY") "✕ ○ □ △" else "A B X Y"
+    }
+
     private fun refreshAllDocks() {
         val bgColor = if (settings.isDarkTheme) Color.parseColor("#BB1C1C24") else Color.parseColor("#DDF2F4F8")
         val textColor = if (settings.isDarkTheme) Color.WHITE else Color.BLACK
@@ -257,7 +342,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 setColor(bgColor)
             }
 
-            // التطبيقات المخصصة للمستخدم
             for (app in settings.customApps) {
                 val btn = Button(this).apply {
                     text = app.title
@@ -283,7 +367,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 dock.addView(btn)
             }
 
-            // زر + لإضافة تطبيق جديد
             val addBtn = Button(this).apply {
                 text = "+"
                 setTextColor(Color.parseColor("#A855F7"))
@@ -296,7 +379,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
             dock.addView(addBtn)
 
-            // زر الإعدادات
             val settingsBtn = Button(this).apply {
                 text = "⚙️"
                 textSize = 13f
@@ -315,8 +397,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 20, 40, 10)
         }
-        val nameInput = EditText(this).apply { hint = "اسم التطبيق أو اللعبة (مثلاً: ستريميو)" }
-        val urlInput = EditText(this).apply { hint = "الرابط (مثلاً: web.stremio.com)" }
+        val nameInput = EditText(this).apply { hint = "اسم التطبيق أو اللعبة" }
+        val urlInput = EditText(this).apply { hint = "الرابط (مثلاً: play.geforcenow.com)" }
         layout.addView(nameInput)
         layout.addView(urlInput)
 
@@ -337,14 +419,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun showSystemSettingsDialog() {
         val options = arrayOf(
-            "التتبع: ${if (settings.isWorldLocked) "ثابت بالغرفة (6DoF)" else "يتبع نظرك دائماً"}",
-            "المظهر: ${if (settings.isDarkTheme) "داكن فحمي (Charcoal)" else "أبيض زجاجي (Light)"}",
-            "البيئة: ${settings.currentEnv.label}",
-            "الصوت المحيطي: ${if (settings.isSoundMuted) "مكتوم 🔇" else "يعمل 🔊"}",
-            "توسيط النوافذ أمامي",
-            "تعديل المسافة بين العدستين (IPD)",
-            "تبديل وضع النظارة / شاشة كاملة",
-            "إغلاق النوافذ المفتوحة"
+            "⚡ القوة الكاملة: ${if (settings.isMaxPerformance) "مفعّلة (يُنصح بالشاحن ⚠️)" else "متوازنة"}",
+            "🎮 الألعاب والتحكم (أزرار سوني/إكسبوكس + وضع PC)",
+            "📍 التتبع: ${if (settings.isWorldLocked) "ثابت بالغرفة (6DoF)" else "يتبع نظرك دائماً"}",
+            "🎨 المظهر: ${if (settings.isDarkTheme) "داكن فحمي (Charcoal)" else "أبيض زجاجي (Light)"}",
+            "🌌 البيئة: ${settings.currentEnv.label}",
+            "🔊 الصوت المحيطي: ${if (settings.isSoundMuted) "مكتوم 🔇" else "يعمل 🔊"}",
+            "🎯 توسيط النوافذ أمامي",
+            "👓 تعديل المسافة بين العدستين (IPD)",
+            "📱 تبديل وضع النظارة / شاشة كاملة",
+            "❌ إغلاق النوافذ المفتوحة"
         )
 
         AlertDialog.Builder(this)
@@ -352,32 +436,61 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> {
-                        settings.isWorldLocked = !settings.isWorldLocked
-                        baseYaw = null
-                        basePitch = null
+                        settings.isMaxPerformance = !settings.isMaxPerformance
+                        if (settings.isMaxPerformance) {
+                            AlertDialog.Builder(this)
+                                .setTitle("تم تفعيل وضع القوة الكاملة ⚡")
+                                .setMessage("تنبيه: هذا الوضع يستهلك البطارية بسرعة ويرفع حرارة الجهاز، يُنصح بتوصيل الجوال بالشاحن أثناء اللعب.")
+                                .setPositiveButton("حسناً", null)
+                                .show()
+                        }
                     }
-                    1 -> {
+                    1 -> showGamingAndControlsDialog()
+                    2 -> {
+                        settings.isWorldLocked = !settings.isWorldLocked
+                        baseYaw = null; basePitch = null
+                    }
+                    3 -> {
                         settings.isDarkTheme = !settings.isDarkTheme
                         refreshAllDocks()
                     }
-                    2 -> showEnvironmentPicker()
-                    3 -> {
+                    4 -> showEnvironmentPicker()
+                    5 -> {
                         settings.isSoundMuted = !settings.isSoundMuted
                         if (settings.isSoundMuted) settings.stopAudio() else settings.updateAmbientAudio()
                     }
-                    4 -> {
-                        baseYaw = null
-                        basePitch = null
-                    }
-                    5 -> {
+                    6 -> { baseYaw = null; basePitch = null }
+                    7 -> {
                         ipdPadding = if (ipdPadding > 60) 0 else ipdPadding + 16
                         rightEyeContainer.setPadding(ipdPadding, 0, 0, 0)
                     }
-                    6 -> {
+                    8 -> {
                         isStereo = !isStereo
                         rightEyeContainer.visibility = if (isStereo) View.VISIBLE else View.GONE
                     }
-                    7 -> closeAllWindows()
+                    9 -> closeAllWindows()
+                }
+            }
+            .show()
+    }
+
+    private fun showGamingAndControlsDialog() {
+        val gamingOptions = arrayOf(
+            "شكل أزرار اليد: ${settings.glyphMode} (اضغط للتبديل: تلقائي / سوني / إكسبوكس)",
+            "وضع PC (ماوس وكيبورد لجميع الألعاب): ${if (settings.isPCMode) "مفعّل ✅" else "معطّل"}"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("صفحة الألعاب والتحكم 🎮")
+            .setItems(gamingOptions) { _, idx ->
+                if (idx == 0) {
+                    settings.glyphMode = when (settings.glyphMode) {
+                        "AUTO" -> "SONY"
+                        "SONY" -> "XBOX"
+                        else -> "AUTO"
+                    }
+                    updateHardwareStatusBar()
+                } else {
+                    settings.isPCMode = !settings.isPCMode
                 }
             }
             .show()
@@ -423,7 +536,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    // دعم يد السوني DualSense وأي يد تحكم بلوتوث
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK) {
             val lx = event.getAxisValue(MotionEvent.AXIS_X)
@@ -438,17 +550,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         return super.onGenericMotionEvent(event)
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (settings.isPCMode && event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP -> { cursorY = (cursorY - 0.04f).coerceIn(0.05f, 0.95f); simulateClickAtCursor(); return true }
+                KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_DPAD_DOWN -> { cursorY = (cursorY + 0.04f).coerceIn(0.05f, 0.95f); simulateClickAtCursor(); return true }
+                KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT -> { cursorX = (cursorX - 0.04f).coerceIn(0.05f, 0.95f); simulateClickAtCursor(); return true }
+                KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT -> { cursorX = (cursorX + 0.04f).coerceIn(0.05f, 0.95f); simulateClickAtCursor(); return true }
+                KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER -> { simulateClickAtCursor(); return true }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (event.source and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD) {
             when (keyCode) {
-                KeyEvent.KEYCODE_BUTTON_A -> {
-                    simulateClickAtCursor()
-                    return true
-                }
-                KeyEvent.KEYCODE_BUTTON_B -> {
-                    closeAllWindows()
-                    return true
-                }
+                KeyEvent.KEYCODE_BUTTON_A -> { simulateClickAtCursor(); return true }
+                KeyEvent.KEYCODE_BUTTON_B -> { closeAllWindows(); return true }
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -472,10 +591,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
             if (!settings.isWorldLocked) {
-                webViews.forEach {
-                    it.translationX = 0f
-                    it.translationY = 0f
-                }
+                webViews.forEach { it.translationX = 0f; it.translationY = 0f }
                 return
             }
             val rotMatrix = FloatArray(9)
@@ -492,10 +608,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val deltaX = (yaw - (baseYaw ?: 0f)) * -18f
             val deltaY = (pitch - (basePitch ?: 0f)) * 18f
 
-            webViews.forEach {
-                it.translationX = deltaX
-                it.translationY = deltaY
-            }
+            webViews.forEach { it.translationX = deltaX; it.translationY = deltaY }
         }
     }
 
@@ -503,6 +616,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun openUrlInEyes(url: String) {
         webViews.forEach {
+            it.settings.userAgentString = if (settings.isPCMode) {
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            } else null
             it.visibility = View.VISIBLE
             it.loadUrl(url)
         }
@@ -541,8 +657,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 .build()
                 .also {
                     it.setAnalyzer(cameraExecutor) { imageProxy ->
-                        val bmp = imageProxy.toBitmap()
-                        if (::handTracker.isInitialized) handTracker.processBitmap(bmp)
+                        frameSkipCounter++
+                        if (settings.isMaxPerformance || frameSkipCounter % 2 == 0) {
+                            val bmp = imageProxy.toBitmap()
+                            if (::handTracker.isInitialized) handTracker.processBitmap(bmp)
+                        }
                         imageProxy.close()
                     }
                 }
@@ -574,10 +693,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         handTracker = HandTracker(this) { point, pinching, justClicked ->
             runOnUiThread {
-                if (point != null) {
-                    cursorX = point.x
-                    cursorY = point.y
-                }
+                if (point != null) { cursorX = point.x; cursorY = point.y }
                 updateCursorPosition(point, pinching)
                 if (justClicked) simulateClickAtCursor()
             }
