@@ -48,6 +48,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.sqrt
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
 
@@ -62,6 +63,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val cursorViews = mutableListOf<View>()
     private val envOverlays = mutableListOf<View>()
     private val dockContainers = mutableListOf<LinearLayout>()
+    private val keyboardContainers = mutableListOf<LinearLayout>()
     private val hudGroups = mutableListOf<View>()
     private val showHudButtons = mutableListOf<View>()
     private val resizeHandles = mutableListOf<View>()
@@ -71,9 +73,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var ipdPadding = 8
     private var baseYaw: Float? = null
     private var basePitch: Float? = null
+    private var manualOffsetX = 0f
+    private var manualOffsetY = 0f
     private var cursorX = 0.5f
     private var cursorY = 0.5f
+    private var lastPinchX: Float? = null
+    private var lastPinchY: Float? = null
+    private var pinchHoldFrames = 0
     private var frameSkipCounter = 0
+    private var isKeyboardVisible = false
+    private var isArabicKb = true
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private val uiHandler = Handler(Looper.getMainLooper())
 
@@ -104,6 +113,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setContentView(rootLayout)
 
         refreshAllDocks()
+        refreshAllKeyboards()
         startHardwareStatusLoop()
         checkPermissionsAndInit()
     }
@@ -173,7 +183,22 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             marginEnd = 50
         })
 
-        // الشريط العلوي المتكامل (الساعة + الشبكة + البطارية + اليد/الماوس + الصوت)
+        // لوحة المفاتيح العائمة
+        val kbBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(16, 12, 16, 12)
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = 36f
+                setColor(Color.parseColor("#EE181822"))
+            }
+        }
+        keyboardContainers.add(kbBox)
+        container.addView(kbBox, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = 125
+        })
+
         val topStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -267,6 +292,87 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         return container
     }
 
+    private fun refreshAllKeyboards() {
+        val rows = if (isArabicKb) {
+            listOf(
+                listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح"),
+                listOf("ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك"),
+                listOf("ر", "لا", "ى", "ة", "و", "ز", "ظ")
+            )
+        } else {
+            listOf(
+                listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"),
+                listOf("A", "S", "D", "F", "G", "H", "J", "K", "L"),
+                listOf("Z", "X", "C", "V", "B", "N", "M")
+            )
+        }
+
+        keyboardContainers.forEach { box ->
+            box.removeAllViews()
+            box.visibility = if (isKeyboardVisible) View.VISIBLE else View.GONE
+
+            for (row in rows) {
+                val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (key in row) {
+                    val btn = Button(this).apply {
+                        text = key
+                        setTextColor(Color.WHITE)
+                        textSize = 11f
+                        setPadding(8, 2, 8, 2)
+                        minWidth = 44
+                        minimumWidth = 44
+                        minHeight = 52
+                        minimumHeight = 52
+                        setBackgroundColor(Color.parseColor("#33FFFFFF"))
+                        setOnClickListener { injectTextToWeb(key) }
+                    }
+                    rowLayout.addView(btn)
+                }
+                box.addView(rowLayout)
+            }
+
+            val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val langBtn = Button(this).apply {
+                text = if (isArabicKb) "EN" else "عربي"
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                setOnClickListener { isArabicKb = !isArabicKb; refreshAllKeyboards() }
+            }
+            val spaceBtn = Button(this).apply {
+                text = "مسافة"
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                setOnClickListener { injectTextToWeb(" ") }
+            }
+            val backBtn = Button(this).apply {
+                text = "⌫"
+                setTextColor(Color.parseColor("#FF6B6B"))
+                textSize = 12f
+                setOnClickListener { injectTextToWeb("BACKSPACE") }
+            }
+            val enterBtn = Button(this).apply {
+                text = "↵"
+                setTextColor(Color.parseColor("#C084FC"))
+                textSize = 12f
+                setOnClickListener { injectTextToWeb("ENTER") }
+            }
+            bottomRow.addView(langBtn)
+            bottomRow.addView(spaceBtn)
+            bottomRow.addView(backBtn)
+            bottomRow.addView(enterBtn)
+            box.addView(bottomRow)
+        }
+    }
+
+    private fun injectTextToWeb(key: String) {
+        val js = when (key) {
+            "BACKSPACE" -> "var el=document.activeElement; if(el && el.value!==undefined){ el.value=el.value.slice(0,-1); el.dispatchEvent(new Event('input',{bubbles:true})); }"
+            "ENTER" -> "var el=document.activeElement; if(el){ el.form ? el.form.submit() : el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true})); }"
+            else -> "var el=document.activeElement; if(el && el.value!==undefined){ el.value+='$key'; el.dispatchEvent(new Event('input',{bubbles:true})); }"
+        }
+        webViews.forEach { if (it.visibility == View.VISIBLE) it.evaluateJavascript(js, null) }
+    }
+
     private fun startHardwareStatusLoop() {
         val runnable = object : Runnable {
             override fun run() {
@@ -279,7 +385,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun updateHardwareStatusBar() {
         val time = SimpleDateFormat("h:mm a", Locale.US).format(Date())
-
         val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val batLevel = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val batIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -347,7 +452,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     text = app.title
                     setTextColor(textColor)
                     textSize = 10f
-                    setPadding(12, 0, 12, 0)
+                    setPadding(10, 0, 10, 0)
                     minWidth = 0
                     minimumWidth = 0
                     setBackgroundColor(Color.TRANSPARENT)
@@ -367,11 +472,25 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 dock.addView(btn)
             }
 
+            val kbBtn = Button(this).apply {
+                text = "⌨️"
+                textSize = 13f
+                setPadding(10, 0, 10, 0)
+                minWidth = 0
+                minimumWidth = 0
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener {
+                    isKeyboardVisible = !isKeyboardVisible
+                    refreshAllKeyboards()
+                }
+            }
+            dock.addView(kbBtn)
+
             val addBtn = Button(this).apply {
                 text = "+"
                 setTextColor(Color.parseColor("#A855F7"))
                 textSize = 14f
-                setPadding(14, 0, 14, 0)
+                setPadding(12, 0, 12, 0)
                 minWidth = 0
                 minimumWidth = 0
                 setBackgroundColor(Color.TRANSPARENT)
@@ -382,7 +501,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val settingsBtn = Button(this).apply {
                 text = "⚙️"
                 textSize = 13f
-                setPadding(12, 0, 12, 0)
+                setPadding(10, 0, 10, 0)
                 minWidth = 0
                 minimumWidth = 0
                 setBackgroundColor(Color.TRANSPARENT)
@@ -420,6 +539,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun showSystemSettingsDialog() {
         val options = arrayOf(
             "⚡ القوة الكاملة: ${if (settings.isMaxPerformance) "مفعّلة (يُنصح بالشاحن ⚠️)" else "متوازنة"}",
+            "🚶 حماية المشي (فتح الكاميرا تلقائياً): ${if (settings.safetyBoundaryEnabled) "مفعّلة ✅" else "معطّلة"}",
             "🎮 الألعاب والتحكم (أزرار سوني/إكسبوكس + وضع PC)",
             "📍 التتبع: ${if (settings.isWorldLocked) "ثابت بالغرفة (6DoF)" else "يتبع نظرك دائماً"}",
             "🎨 المظهر: ${if (settings.isDarkTheme) "داكن فحمي (Charcoal)" else "أبيض زجاجي (Light)"}",
@@ -445,30 +565,31 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                                 .show()
                         }
                     }
-                    1 -> showGamingAndControlsDialog()
-                    2 -> {
-                        settings.isWorldLocked = !settings.isWorldLocked
-                        baseYaw = null; basePitch = null
-                    }
+                    1 -> settings.safetyBoundaryEnabled = !settings.safetyBoundaryEnabled
+                    2 -> showGamingAndControlsDialog()
                     3 -> {
+                        settings.isWorldLocked = !settings.isWorldLocked
+                        baseYaw = null; basePitch = null; manualOffsetX = 0f; manualOffsetY = 0f
+                    }
+                    4 -> {
                         settings.isDarkTheme = !settings.isDarkTheme
                         refreshAllDocks()
                     }
-                    4 -> showEnvironmentPicker()
-                    5 -> {
+                    5 -> showEnvironmentPicker()
+                    6 -> {
                         settings.isSoundMuted = !settings.isSoundMuted
                         if (settings.isSoundMuted) settings.stopAudio() else settings.updateAmbientAudio()
                     }
-                    6 -> { baseYaw = null; basePitch = null }
-                    7 -> {
+                    7 -> { baseYaw = null; basePitch = null; manualOffsetX = 0f; manualOffsetY = 0f }
+                    8 -> {
                         ipdPadding = if (ipdPadding > 60) 0 else ipdPadding + 16
                         rightEyeContainer.setPadding(ipdPadding, 0, 0, 0)
                     }
-                    8 -> {
+                    9 -> {
                         isStereo = !isStereo
                         rightEyeContainer.visibility = if (isStereo) View.VISIBLE else View.GONE
                     }
-                    9 -> closeAllWindows()
+                    10 -> closeAllWindows()
                 }
             }
             .show()
@@ -520,6 +641,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         settings.hideAllHUD = !visible
         hudGroups.forEach { it.visibility = if (visible) View.VISIBLE else View.GONE }
         showHudButtons.forEach { it.visibility = if (visible) View.GONE else View.VISIBLE }
+        if (!visible) {
+            isKeyboardVisible = false
+            refreshAllKeyboards()
+        }
         if (visible && webViews.firstOrNull()?.visibility != View.VISIBLE) {
             resizeHandles.forEach { it.visibility = View.GONE }
         }
@@ -591,7 +716,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
             if (!settings.isWorldLocked) {
-                webViews.forEach { it.translationX = 0f; it.translationY = 0f }
+                webViews.forEach { it.translationX = manualOffsetX; it.translationY = manualOffsetY }
                 return
             }
             val rotMatrix = FloatArray(9)
@@ -608,7 +733,23 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val deltaX = (yaw - (baseYaw ?: 0f)) * -18f
             val deltaY = (pitch - (basePitch ?: 0f)) * 18f
 
-            webViews.forEach { it.translationX = deltaX; it.translationY = deltaY }
+            webViews.forEach {
+                it.translationX = deltaX + manualOffsetX
+                it.translationY = deltaY + manualOffsetY
+            }
+        } else if (event.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) {
+            // حماية المشي: كشف الحركة الجسدية القوية وإظهار الكاميرا الحقيقية
+            if (settings.safetyBoundaryEnabled && settings.currentEnv != VirtualEnv.PASSTHROUGH) {
+                val acc = sqrt(event.values[0] * event.values[0] + event.values[1] * event.values[1] + event.values[2] * event.values[2])
+                if (acc > 2.4f) {
+                    envOverlays.forEach { it.visibility = View.GONE }
+                } else if (acc < 0.6f) {
+                    envOverlays.forEach {
+                        it.visibility = View.VISIBLE
+                        it.setBackgroundColor(settings.currentEnv.bgColor)
+                    }
+                }
+            }
         }
     }
 
@@ -690,10 +831,28 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
+        sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
+        }
 
         handTracker = HandTracker(this) { point, pinching, justClicked ->
             runOnUiThread {
-                if (point != null) { cursorX = point.x; cursorY = point.y }
+                if (point != null) {
+                    cursorX = point.x; cursorY = point.y
+                    if (pinching) {
+                        pinchHoldFrames++
+                        if (pinchHoldFrames > 6 && lastPinchX != null && lastPinchY != null) {
+                            manualOffsetX += (point.x - lastPinchX!!) * 900f
+                            manualOffsetY += (point.y - lastPinchY!!) * 600f
+                        }
+                        lastPinchX = point.x
+                        lastPinchY = point.y
+                    } else {
+                        pinchHoldFrames = 0
+                        lastPinchX = null
+                        lastPinchY = null
+                    }
+                }
                 updateCursorPosition(point, pinching)
                 if (justClicked) simulateClickAtCursor()
             }
