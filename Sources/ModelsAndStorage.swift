@@ -59,13 +59,16 @@ class SystemSettingsStore: ObservableObject {
     @Published var hideAllHUD: Bool = false
     @Published var showSettingsWindow: Bool = false
     @Published var showAddAppModal: Bool = false
+    @Published var showVirtualKeyboard: Bool = false
 
     @Published var glyphStyle: ControllerGlyphStyle = .auto
     @Published var isMaxPerformanceMode: Bool = false
     @Published var isPCInputMode: Bool = true
+    @Published var safetyBoundaryEnabled: Bool = true
+    @Published var isWalkingSafetyTriggered: Bool = false
 
     init() {
-        if let data = UserDefaults.standard.data(forKey: "noir_dock_apps"),
+        if let data = UserDefaults.standard.data(forKey: "noir_dock_apps_v3"),
            let decoded = try? JSONDecoder().decode([SpatialAppModel].self, from: data) {
             self.customApps = decoded
         } else {
@@ -74,7 +77,7 @@ class SystemSettingsStore: ObservableObject {
                 SpatialAppModel(title: "YouTube", icon: "play.rectangle.fill", url: "https://m.youtube.com"),
                 SpatialAppModel(title: "NOIR AI", icon: "sparkles", url: "https://Noir-agent.duckdns.org"),
                 SpatialAppModel(title: "Cloud Games", icon: "gamecontroller.fill", url: "https://www.xbox.com/play"),
-                SpatialAppModel(title: "2048 3D", icon: "dice.fill", url: "https://play2048.co")
+                SpatialAppModel(title: "PC Stream", icon: "desktopcomputer", url: "https://moonlight-stream.org")
             ]
         }
     }
@@ -91,7 +94,7 @@ class SystemSettingsStore: ObservableObject {
 
     private func saveApps() {
         if let encoded = try? JSONEncoder().encode(customApps) {
-            UserDefaults.standard.set(encoded, forKey: "noir_dock_apps")
+            UserDefaults.standard.set(encoded, forKey: "noir_dock_apps_v3")
         }
     }
 
