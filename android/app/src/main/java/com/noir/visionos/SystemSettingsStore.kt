@@ -24,7 +24,7 @@ enum class VirtualEnv(val label: String, val bgColor: Int, val hasAudio: Boolean
 }
 
 class SystemSettingsStore(context: Context) {
-    private val prefs = context.getSharedPreferences("noir_vision_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("noir_vision_prefs_v3", Context.MODE_PRIVATE)
 
     var customApps: MutableList<SpatialApp> = loadApps()
     var isDarkTheme: Boolean = true
@@ -35,9 +35,10 @@ class SystemSettingsStore(context: Context) {
     var windowWidth: Int = 720
     var windowHeight: Int = 450
 
-    var glyphMode: String = "AUTO" // AUTO, SONY, XBOX
+    var glyphMode: String = "AUTO"
     var isMaxPerformance: Boolean = false
     var isPCMode: Boolean = true
+    var safetyBoundaryEnabled: Boolean = true
 
     private var audioTrack: AudioTrack? = null
     @Volatile private var isAudioRunning = false
@@ -60,7 +61,7 @@ class SystemSettingsStore(context: Context) {
             SpatialApp("2", "YouTube", "https://m.youtube.com"),
             SpatialApp("3", "NOIR AI", "https://Noir-agent.duckdns.org"),
             SpatialApp("4", "Games", "https://www.xbox.com/play"),
-            SpatialApp("5", "2048", "https://play2048.co")
+            SpatialApp("5", "PC Stream", "https://moonlight-stream.org")
         )
     }
 
