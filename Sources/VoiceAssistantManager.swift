@@ -18,6 +18,7 @@ class VoiceAssistantManager: ObservableObject {
     enum VoiceAction {
         case openApp(String)
         case searchWeb(String)
+        case toggleCinema(Bool)
         case closeAll
         case recenterWindows
     }
@@ -40,10 +41,9 @@ class VoiceAssistantManager: ObservableObject {
 
     func startContinuousListening() {
         stopListening()
-
-        let audioSession = AVAudioSession.sharedInstance()
-        try? audioSession.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
-        try? audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
+        try? session.setActive(true, options: .notifyOthersOnDeactivation)
 
         recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
         guard let recognitionRequest = recognitionRequest else { return }
@@ -70,10 +70,12 @@ class VoiceAssistantManager: ObservableObject {
             guard let self = self else { return }
             if let result = result {
                 let text = result.bestTranscription.formattedString.lowercased()
-                DispatchQueue.main.async { self.processContinuousSpeech(text) }
+                DispatchQueue.main.async {
+                    self.processSpeech(text, isFinal: result.isFinal)
+                }
             }
             if error != nil || (result?.isFinal ?? false) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     if self.isListening { self.startContinuousListening() }
                 }
             }
@@ -90,8 +92,7 @@ class VoiceAssistantManager: ObservableObject {
         isListening = false
     }
 
-    private func processContinuousSpeech(_ text: String) {
-        // 1. أمر التفعيل: NOIR شغل
+    private func processSpeech(_ text: String, isFinal: Bool) {
         if !isWakeActive && (text.contains("noir شغل") || text.contains("نوير شغل")) {
             isWakeActive = true
             speak("هلا، معك نوير")
@@ -100,7 +101,6 @@ class VoiceAssistantManager: ObservableObject {
             return
         }
 
-        // 2. أمر الإيقاف: NOIR طف
         if isWakeActive && (text.contains("noir طف") || text.contains("نوير طف") || text.contains("نوير طفي")) {
             isWakeActive = false
             speak("تم الإيقاف")
@@ -109,25 +109,52 @@ class VoiceAssistantManager: ObservableObject {
             return
         }
 
-        // 3. تنفيذ الأوامر فقط إذا كان NOIR مفعل
         guard isWakeActive else { return }
 
         if text.contains("يوتيوب") || text.contains("youtube") {
             execute(.openApp("YouTube"), reply: "تم فتح يوتيوب")
         } else if text.contains("سفاري") || text.contains("متصفح") || text.contains("safari") {
             execute(.openApp("Safari"), reply: "تم فتح المتصفح")
-        } else if text.contains("ذكاء") || text.contains("ai") {
-            execute(.openApp("NOIR AI"), reply: "تم فتح نوير الذكي")
+        } else if text.contains("إكس") || text.contains("تويتر") {
+            execute(.openApp("X"), reply: "تم فتح منصة إكس")
+        } else if text.contains("سينما") {
+            let enable = !text.contains("الغ") && !text.contains("اطف")
+            execute(.toggleCinema(enable), reply: enable ? "تم تفعيل وضع السينما" : "تم إلغاء وضع السينما")
         } else if text.contains("سكر") || text.contains("اغلق") {
-            execute(.closeAll, reply: "تم إغلاق النوافذ")
+            execute(.closeAll, reply: "تم إغلاق جميع النوافذ")
         } else if text.contains("رتب") || text.contains("توسيط") {
-            execute(.recenterWindows, reply: "تم التوسيط")
+            execute(.recenterWindows, reply: "تمت إعادة التوسيط")
         } else if text.contains("ابحث عن ") {
-            let query = text.components(separatedBy: "ابحث عن ").last ?? ""
-            if query.count > 2 {
-                execute(.searchWeb(query), reply: "جاري البحث عن \(query)")
-            }
+            let q = text.components(separatedBy: "ابحث عن ").last ?? ""
+            if q.count > 2 { execute(.searchWeb(q), reply: "جاري البحث عن \(q)") }
+        } else if isFinal && text.count > 4 {
+            // إرسال السؤال الحر إلى سيرفرك NOIR AI
+            askNoirServer(prompt: text)
         }
+    }
+
+    private func askNoirServer(prompt: String) {
+        assistantStatus = "جاري التفكير..."
+        guard let url = URL(string: "https://Noir-agent.duckdns.org/chat") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["message": prompt])
+
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            guard let self = self, let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let reply = json["reply"] as? String ?? json["response"] as? String else {
+                DispatchQueue.main.async {
+                    self?.assistantStatus = "NOIR مفعل - أمرك؟"
+                }
+                return
+            }
+            DispatchQueue.main.async {
+                self.assistantStatus = String(reply.prefix(35))
+                self.speak(reply)
+            }
+        }.resume()
     }
 
     private func execute(_ action: VoiceAction, reply: String) {
@@ -138,7 +165,6 @@ class VoiceAssistantManager: ObservableObject {
     }
 
     private func restartBuffer() {
-        // تفريغ النص القديم حتى لا يتكرر تنفيذ نفس الأمر
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             if self.isListening { self.startContinuousListening() }
         }
