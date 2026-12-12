@@ -118,6 +118,22 @@ struct MainStereoRootView: View {
         withAnimation(.spring()) {
             switch command {
             case .openApp(let name):
+                if name == "الإعدادات" {
+                    let settingsApp = SpatialAppModel(
+                        title: "الإعدادات",
+                        icon: "gearshape.fill",
+                        colorHex: "#6B7280",
+                        url: "noir://settings",
+                        isSettingsWindow: true,
+                        width: 0.72,
+                        height: 0.48
+                    )
+                    if !openWindows.contains(where: { $0.isSettingsWindow }) {
+                        if openWindows.count >= 3 { openWindows.removeFirst() }
+                        openWindows.append(settingsApp)
+                    }
+                    return
+                }
                 let allAvailable = settings.dockApps + SystemSettingsStore.builtInLibrary
                 if let found = allAvailable.first(where: { $0.title.lowercased().contains(name.lowercased()) }),
                    !openWindows.contains(where: { $0.title == found.title }) {
