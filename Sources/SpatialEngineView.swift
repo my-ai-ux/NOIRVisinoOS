@@ -8,6 +8,7 @@ struct SpatialEngineView: UIViewRepresentable {
     @Binding var openWindows: [SpatialAppModel]
     @Binding var recenterTrigger: Bool
     @Binding var cinemaMode: Bool
+    @Binding var headLockMode: Bool
     @Binding var currentFPS: Int
 
     func makeUIView(context: Context) -> ARSCNView {
@@ -29,9 +30,12 @@ struct SpatialEngineView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ARSCNView, context: Context) {
-        context.coordinator.syncWindows(openWindows, recenter: recenterTrigger, cinema: cinemaMode)
+        context.coordinator.syncWindows(openWindows, recenter: recenterTrigger, cinema: cinemaMode, headLock: headLockMode)
         if abs(handTracker.scrollDeltaY) > 2 {
             context.coordinator.scrollActiveWebViews(by: handTracker.scrollDeltaY)
+        }
+        if handTracker.pinchJustTriggered, let cursor = handTracker.cursorPosition, cursor.y <= 0.78 {
+            context.coordinator.clickInsideWebViews(at: cursor)
         }
     }
 
@@ -76,14 +80,22 @@ struct SpatialEngineView: UIViewRepresentable {
             }
         }
 
-        func syncWindows(_ apps: [SpatialAppModel], recenter: Bool, cinema: Bool) {
+        func clickInsideWebViews(at normalizedPoint: CGPoint) {
+            let x = normalizedPoint.x * 1024
+            let y = normalizedPoint.y * 640
+            let js = "var el = document.elementFromPoint(\(x), \(y)); if(el) el.click();"
+            for (_, webView) in webViews {
+                webView.evaluateJavaScript(js, completionHandler: nil)
+            }
+        }
+
+        func syncWindows(_ apps: [SpatialAppModel], recenter: Bool, cinema: Bool, headLock: Bool) {
             guard let arView = arView else { return }
 
-            // 1. إدارة وضع السينما (تعتيم الغرفة)
             if cinema && cinemaSphere == nil {
                 let sphere = SCNSphere(radius: 3.0)
                 let mat = SCNMaterial()
-                mat.diffuse.contents = UIColor.black.withAlphaComponent(0.82)
+                mat.diffuse.contents = UIColor.black.withAlphaComponent(0.84)
                 mat.isDoubleSided = true
                 sphere.materials = [mat]
                 let node = SCNNode(geometry: sphere)
@@ -94,7 +106,6 @@ struct SpatialEngineView: UIViewRepresentable {
                 cinemaSphere = nil
             }
 
-            // 2. حذف النوافذ المغلقة
             let activeIDs = Set(apps.map { $0.id })
             for (id, node) in windowNodes where !activeIDs.contains(id) {
                 node.removeFromParentNode()
@@ -107,8 +118,9 @@ struct SpatialEngineView: UIViewRepresentable {
                 windowNodes.removeAll()
             }
 
-            // 3. توزيع النوافذ في قوس دائري حول المستخدم (مثل Apple Vision Pro)
+            let parentNode = headLock ? (arView.pointOfView ?? arView.scene.rootNode) : arView.scene.rootNode
             let offsets: [Float] = [0.0, -0.75, 0.75]
+
             for (index, app) in apps.enumerated() {
                 if windowNodes[app.id] == nil {
                     let scale: CGFloat = cinema ? 1.35 : 1.0
@@ -117,6 +129,7 @@ struct SpatialEngineView: UIViewRepresentable {
 
                     let webView = webViews[app.id] ?? {
                         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 640))
+                        wv.configuration.allowsInlineMediaPlayback = true
                         if let url = URL(string: app.url) { wv.load(URLRequest(url: url)) }
                         webViews[app.id] = wv
                         return wv
@@ -129,18 +142,22 @@ struct SpatialEngineView: UIViewRepresentable {
                     plane.materials = [mat]
 
                     let node = SCNNode(geometry: plane)
-                    if let camTransform = arView.session.currentFrame?.camera.transform {
+                    let xOffset = index < offsets.count ? offsets[index] : 0
+
+                    if headLock {
+                        node.position = SCNVector3(xOffset, 0, -0.95)
+                        node.eulerAngles.y = -xOffset * 0.45
+                    } else if let camTransform = arView.session.currentFrame?.camera.transform {
                         var trans = matrix_identity_float4x4
-                        let xOffset = index < offsets.count ? offsets[index] : 0
                         trans.columns.3.x = xOffset
                         trans.columns.3.z = -0.95
                         node.simdTransform = simd_mul(camTransform, trans)
                         node.eulerAngles.x = 0
                         node.eulerAngles.z = 0
-                        node.eulerAngles.y -= xOffset * 0.45 // انحناء خفيف نحو عين المستخدم
+                        node.eulerAngles.y -= xOffset * 0.45
                     }
 
-                    arView.scene.rootNode.addChildNode(node)
+                    parentNode.addChildNode(node)
                     windowNodes[app.id] = node
                 }
             }
