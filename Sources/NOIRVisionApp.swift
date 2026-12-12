@@ -32,9 +32,10 @@ struct ContentView: View {
     @State private var openWindows: [SpatialAppModel] = []
     @State private var isStereoMode: Bool = true
     @State private var cinemaMode: Bool = false
+    @State private var headLockMode: Bool = false
     @State private var recenterTrigger: Bool = false
     @State private var currentFPS: Int = 120
-    @State private var ipdSpacing: CGFloat = 4.0 // المسافة بين العدستين
+    @State private var ipdSpacing: CGFloat = 4.0
 
     var body: some View {
         ZStack {
@@ -42,17 +43,16 @@ struct ContentView: View {
 
             if isStereoMode {
                 HStack(spacing: ipdSpacing) {
-                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, apps: apps, openWindows: $openWindows, recenterTrigger: $recenterTrigger, cinemaMode: $cinemaMode, currentFPS: $currentFPS)
-                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, apps: apps, openWindows: $openWindows, recenterTrigger: $recenterTrigger, cinemaMode: $cinemaMode, currentFPS: $currentFPS)
+                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, apps: apps, openWindows: $openWindows, recenterTrigger: $recenterTrigger, cinemaMode: $cinemaMode, headLockMode: $headLockMode, currentFPS: $currentFPS)
+                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, apps: apps, openWindows: $openWindows, recenterTrigger: $recenterTrigger, cinemaMode: $cinemaMode, headLockMode: $headLockMode, currentFPS: $currentFPS)
                 }
                 .padding(.horizontal, ipdSpacing / 2)
                 .ignoresSafeArea()
             } else {
-                EyeViewport(handTracker: handTracker, voiceManager: voiceManager, apps: apps, openWindows: $openWindows, recenterTrigger: $recenterTrigger, cinemaMode: $cinemaMode, currentFPS: $currentFPS)
+                EyeViewport(handTracker: handTracker, voiceManager: voiceManager, apps: apps, openWindows: $openWindows, recenterTrigger: $recenterTrigger, cinemaMode: $cinemaMode, headLockMode: $headLockMode, currentFPS: $currentFPS)
                     .ignoresSafeArea()
             }
 
-            // أزرار التحكم بالعدسات ووضع النظارة في الزاوية العلوية
             VStack {
                 HStack {
                     if isStereoMode {
@@ -110,6 +110,9 @@ struct ContentView: View {
                 }
             case .toggleCinema(let enabled):
                 cinemaMode = enabled
+            case .toggleHeadLock(let locked):
+                headLockMode = locked
+                recenterTrigger.toggle()
             case .closeAll:
                 openWindows.removeAll()
             case .recenterWindows:
@@ -120,7 +123,7 @@ struct ContentView: View {
 
     private func handleHandPinch(at point: CGPoint) {
         if point.y > 0.78 {
-            let total = apps.count + 2
+            let total = apps.count + 3
             let index = Int(point.x * CGFloat(total))
             if index >= 0 && index < apps.count {
                 let app = apps[index]
@@ -132,6 +135,9 @@ struct ContentView: View {
             } else if index == apps.count {
                 cinemaMode.toggle()
             } else if index == apps.count + 1 {
+                headLockMode.toggle()
+                recenterTrigger.toggle()
+            } else if index == apps.count + 2 {
                 recenterTrigger.toggle()
             }
         }
