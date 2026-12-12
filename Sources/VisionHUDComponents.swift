@@ -9,20 +9,20 @@ struct EyeViewport: View {
     @Binding var openWindows: [SpatialAppModel]
     @Binding var recenterTrigger: Bool
     @Binding var currentFPS: Int
+    @State private var pendingKeyInput: String? = nil
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                // 1. محرك الفضاء 3D
                 SpatialEngineView(
                     handTracker: handTracker,
                     settings: settings,
                     openWindows: $openWindows,
                     recenterTrigger: $recenterTrigger,
-                    currentFPS: $currentFPS
+                    currentFPS: $currentFPS,
+                    pendingKeyInput: $pendingKeyInput
                 )
 
-                // 2. نافذة الإعدادات أو إضافة التطبيقات
                 if settings.showSettingsWindow {
                     NOIRSettingsView(settings: settings, controllerManager: controllerManager, recenterTrigger: $recenterTrigger)
                 }
@@ -30,13 +30,25 @@ struct EyeViewport: View {
                     AddAppSheetView(settings: settings)
                 }
 
-                // 3. الشريط العلوي والسفلي ومقبض التكبير (تختفي عند تفعيل الإخفاء)
+                // لوحة المفاتيح العائمة
+                if settings.showVirtualKeyboard {
+                    VStack {
+                        Spacer()
+                        VirtualKeyboardView(
+                            settings: settings,
+                            onKeyTap: { char in pendingKeyInput = char },
+                            onBackspace: { pendingKeyInput = "BACKSPACE" },
+                            onEnter: { pendingKeyInput = "ENTER" },
+                            onClose: { settings.showVirtualKeyboard = false }
+                        )
+                        .padding(.bottom, 58)
+                    }
+                }
+
                 if !settings.hideAllHUD {
                     VStack(spacing: 5) {
-                        // شريط الحالة العلوي (الساعة + الواي فاي + البطارية + اليد والماوس والكيبورد)
                         SystemStatusBarView(hwMonitor: hwMonitor, controllerManager: controllerManager, settings: settings)
 
-                        // شريط الأداء والصوت وزر الإخفاء
                         HStack(spacing: 6) {
                             HStack(spacing: 4) {
                                 Circle().fill(settings.isMaxPerformanceMode ? Color.orange : Color.green).frame(width: 6, height: 6)
@@ -69,11 +81,20 @@ struct EyeViewport: View {
                         }
                         .foregroundColor(settings.theme.textColor)
 
+                        if settings.isWalkingSafetyTriggered {
+                            Text("👁 تم فتح الكاميرا تلقائياً لحمايتك أثناء المشي")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.green.opacity(0.85), in: Capsule())
+                        }
+
                         Spacer()
                     }
                     .padding(.top, 10)
 
-                    // مقبض التكبير والتصغير في زاوية النافذة
+                    // مقبض التكبير والتصغير
                     if !openWindows.isEmpty {
                         VStack {
                             Spacer()
@@ -103,7 +124,7 @@ struct EyeViewport: View {
                     // الشريط السفلي المخصص
                     VStack {
                         Spacer()
-                        HStack(spacing: 9) {
+                        HStack(spacing: 8) {
                             ForEach(settings.customApps) { app in
                                 let isOpen = openWindows.contains(where: { $0.id == app.id })
                                 Button(action: {
@@ -117,12 +138,12 @@ struct EyeViewport: View {
                                 }) {
                                     VStack(spacing: 2) {
                                         Image(systemName: app.icon)
-                                            .font(.system(size: 13, weight: .semibold))
+                                            .font(.system(size: 12.5, weight: .semibold))
                                             .foregroundColor(isOpen ? .white : settings.theme.textColor)
-                                            .frame(width: 30, height: 30)
+                                            .frame(width: 28, height: 28)
                                             .background(isOpen ? Color.purple : Color.gray.opacity(0.22), in: Circle())
                                         Text(app.title)
-                                            .font(.system(size: 7, weight: .semibold))
+                                            .font(.system(size: 6.8, weight: .semibold))
                                             .foregroundColor(settings.theme.textColor)
                                             .lineLimit(1)
                                     }
@@ -137,33 +158,49 @@ struct EyeViewport: View {
                                 }
                             }
 
-                            Button(action: { settings.showAddAppModal.toggle() }) {
+                            // زر لوحة المفاتيح العائمة
+                            Button(action: { settings.showVirtualKeyboard.toggle() }) {
                                 VStack(spacing: 2) {
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundColor(.white)
-                                        .frame(width: 30, height: 30)
-                                        .background(Color.purple.opacity(0.75), in: Circle())
-                                    Text("إضافة")
-                                        .font(.system(size: 7, weight: .semibold))
+                                    Image(systemName: "keyboard")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(settings.showVirtualKeyboard ? .white : settings.theme.textColor)
+                                        .frame(width: 28, height: 28)
+                                        .background(settings.showVirtualKeyboard ? Color.purple : Color.gray.opacity(0.22), in: Circle())
+                                    Text("كيبورد")
+                                        .font(.system(size: 6.8, weight: .semibold))
                                         .foregroundColor(settings.theme.textColor)
                                 }
                             }
 
+                            // زر + لإضافة تطبيق
+                            Button(action: { settings.showAddAppModal.toggle() }) {
+                                VStack(spacing: 2) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .frame(width: 28, height: 28)
+                                        .background(Color.purple.opacity(0.75), in: Circle())
+                                    Text("إضافة")
+                                        .font(.system(size: 6.8, weight: .semibold))
+                                        .foregroundColor(settings.theme.textColor)
+                                }
+                            }
+
+                            // زر الإعدادات
                             Button(action: { settings.showSettingsWindow.toggle() }) {
                                 VStack(spacing: 2) {
                                     Image(systemName: "gearshape.fill")
-                                        .font(.system(size: 13, weight: .semibold))
+                                        .font(.system(size: 12.5, weight: .semibold))
                                         .foregroundColor(settings.theme.textColor)
-                                        .frame(width: 30, height: 30)
+                                        .frame(width: 28, height: 28)
                                         .background(Color.gray.opacity(0.22), in: Circle())
                                     Text("الإعدادات")
-                                        .font(.system(size: 7, weight: .semibold))
+                                        .font(.system(size: 6.8, weight: .semibold))
                                         .foregroundColor(settings.theme.textColor)
                                 }
                             }
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 6)
                         .background(settings.theme.surfaceColor.opacity(0.88), in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 0.8))
@@ -187,7 +224,7 @@ struct EyeViewport: View {
                     }
                 }
 
-                // 4. مؤشر تتبع اليد
+                // مؤشر تتبع اليد
                 if let point = handTracker.cursorPosition {
                     Circle()
                         .fill(handTracker.isPinching ? Color.purple : Color.white.opacity(0.9))
