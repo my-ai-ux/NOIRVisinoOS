@@ -25,7 +25,6 @@ struct EyeViewport: View {
                     viewportSize: geo.size
                 )
 
-                // درج مكتبة التطبيقات الزجاجي (بدون روابط)
                 if settings.showAppLibraryDrawer {
                     AppLibraryDrawerView(settings: settings) { app in
                         openOrToggleWindow(app)
@@ -33,7 +32,6 @@ struct EyeViewport: View {
                     }
                 }
 
-                // لوحة المفاتيح العائمة
                 if settings.showVirtualKeyboard {
                     VStack {
                         Spacer()
@@ -54,7 +52,9 @@ struct EyeViewport: View {
 
                         HStack(spacing: 6) {
                             HStack(spacing: 4) {
-                                Circle().fill(settings.isMaxPerformanceMode ? Color.orange : Color.green).frame(width: 6, height: 6)
+                                Circle()
+                                    .fill(settings.isMaxPerformanceMode ? Color.orange : Color.green)
+                                    .frame(width: 6, height: 6)
                                 Text("\(currentFPS)Hz")
                                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                             }
@@ -99,16 +99,17 @@ struct EyeViewport: View {
                     }
                     .padding(.top, 10)
 
-                    // القائمة السفلية الزجاجية بنمط iOS 27 Glass (تستجيب للضغط بالهواء Pinch!)
                     VStack {
                         Spacer()
                         HStack(spacing: 10) {
                             ForEach(settings.dockApps) { app in
                                 let isOpen = openWindows.contains(where: { $0.title == app.title })
+                                let appColor = Color(hex: app.colorHex)
+
                                 VStack(spacing: 3) {
                                     ZStack {
                                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                            .fill(Color(hex: app.colorHex).gradient)
+                                            .fill(LinearGradient(colors: [appColor, appColor.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
                                             .frame(width: 34, height: 34)
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -117,7 +118,7 @@ struct EyeViewport: View {
                                                         lineWidth: 1.2
                                                     )
                                             )
-                                            .shadow(color: Color(hex: app.colorHex).opacity(0.5), radius: 6, y: 3)
+                                            .shadow(color: appColor.opacity(0.5), radius: 6, y: 3)
 
                                         Image(systemName: app.icon)
                                             .font(.system(size: 15, weight: .bold))
@@ -131,9 +132,10 @@ struct EyeViewport: View {
                                 .airClickable(id: "dock_app_\(app.title)") { openOrToggleWindow(app) }
                             }
 
-                            Divider().frame(height: 24).background(Color.white.opacity(0.3))
+                            Rectangle()
+                                .fill(Color.white.opacity(0.3))
+                                .frame(width: 1, height: 24)
 
-                            // زر مكتبة التطبيقات (بدون روابط)
                             VStack(spacing: 3) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -144,12 +146,13 @@ struct EyeViewport: View {
                                         .font(.system(size: 14, weight: .bold))
                                         .foregroundColor(.white)
                                 }
-                                Circle().fill(settings.showAppLibraryDrawer ? Color.purple : Color.clear).frame(width: 4, height: 4)
+                                Circle()
+                                    .fill(settings.showAppLibraryDrawer ? Color.purple : Color.clear)
+                                    .frame(width: 4, height: 4)
                             }
                             .onTapGesture { settings.showAppLibraryDrawer.toggle() }
                             .airClickable(id: "dock_library_btn") { settings.showAppLibraryDrawer.toggle() }
 
-                            // زر الكيبورد العائم
                             VStack(spacing: 3) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -160,12 +163,13 @@ struct EyeViewport: View {
                                         .font(.system(size: 14, weight: .bold))
                                         .foregroundColor(.white)
                                 }
-                                Circle().fill(settings.showVirtualKeyboard ? Color.purple : Color.clear).frame(width: 4, height: 4)
+                                Circle()
+                                    .fill(settings.showVirtualKeyboard ? Color.purple : Color.clear)
+                                    .frame(width: 4, height: 4)
                             }
                             .onTapGesture { settings.showVirtualKeyboard.toggle() }
                             .airClickable(id: "dock_kb_btn") { settings.showVirtualKeyboard.toggle() }
 
-                            // زر الإعدادات (يفتح كصفحة 3D طافية بالغرفة تماماً مثل الروابط!)
                             VStack(spacing: 3) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -176,7 +180,9 @@ struct EyeViewport: View {
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundColor(.white)
                                 }
-                                Circle().fill(openWindows.contains(where: { $0.isSettingsWindow }) ? Color.purple : Color.clear).frame(width: 4, height: 4)
+                                Circle()
+                                    .fill(openWindows.contains(where: { $0.isSettingsWindow }) ? Color.purple : Color.clear)
+                                    .frame(width: 4, height: 4)
                             }
                             .onTapGesture { toggleSpatialSettingsWindow() }
                             .airClickable(id: "dock_settings_btn") { toggleSpatialSettingsWindow() }
@@ -213,7 +219,6 @@ struct EyeViewport: View {
                     }
                 }
 
-                // مؤشر تتبع اليد الفضائي
                 if let point = handTracker.cursorPosition {
                     ZStack {
                         Circle()
