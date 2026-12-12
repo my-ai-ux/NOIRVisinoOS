@@ -9,6 +9,7 @@ struct SpatialEngineView: UIViewRepresentable {
     @Binding var openWindows: [SpatialAppModel]
     @Binding var recenterTrigger: Bool
     @Binding var currentFPS: Int
+    @Binding var pendingKeyInput: String?
 
     func makeUIView(context: Context) -> ARSCNView {
         let arView = ARSCNView()
@@ -32,28 +33,43 @@ struct SpatialEngineView: UIViewRepresentable {
         uiView.contentScaleFactor = settings.isMaxPerformanceMode ? UIScreen.main.scale : 1.5
         context.coordinator.isMaxPerf = settings.isMaxPerformanceMode
         context.coordinator.isPCMode = settings.isPCInputMode
+        context.coordinator.safetyEnabled = settings.safetyBoundaryEnabled
 
-        context.coordinator.syncEnvironment(settings.environment)
+        // تطبيق حماية المشي: إذا المستخدم مشى بعيداً، افتح الكاميرا الحقيقية فوراً
+        let effectiveEnv = settings.isWalkingSafetyTriggered ? .passthrough : settings.environment
+        context.coordinator.syncEnvironment(effectiveEnv)
         context.coordinator.syncWindows(openWindows, recenter: recenterTrigger, worldLocked: settings.isWorldLocked6DoF)
 
-        if abs(handTracker.scrollDeltaY) > 2 {
+        // السحب الحر بالهواء للنافذة النشطة
+        if handTracker.dragDelta3D != .zero {
+            context.coordinator.dragActiveWindow3D(by: handTracker.dragDelta3D)
+        } else if abs(handTracker.scrollDeltaY) > 2 {
             context.coordinator.scrollActiveWebViews(by: handTracker.scrollDeltaY)
         }
-        if handTracker.pinchJustTriggered, let cursor = handTracker.cursorPosition, cursor.y <= 0.78 {
+
+        if handTracker.pinchJustTriggered, let cursor = handTracker.cursorPosition, cursor.y <= 0.72 {
             context.coordinator.clickInsideWebViews(at: cursor)
+        }
+
+        // إرسال حروف الكيبورد العائم إلى المتصفح
+        if let key = pendingKeyInput {
+            context.coordinator.injectKeyboardInput(key)
+            DispatchQueue.main.async { self.pendingKeyInput = nil }
         }
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(handTracker: handTracker, currentFPS: $currentFPS)
+        Coordinator(handTracker: handTracker, settings: settings, currentFPS: $currentFPS)
     }
 
     class Coordinator: NSObject, ARSessionDelegate, ARSCNViewDelegate {
         let handTracker: HandTrackingManager
+        let settings: SystemSettingsStore
         @Binding var currentFPS: Int
         weak var arView: ARSCNView?
         var isMaxPerf: Bool = false
         var isPCMode: Bool = true
+        var safetyEnabled: Bool = true
 
         private var windowNodes: [UUID: SCNNode] = [:]
         private var webViews: [UUID: WKWebView] = [:]
@@ -61,9 +77,11 @@ struct SpatialEngineView: UIViewRepresentable {
         private var currentEnv: VirtualEnvironment = .passthrough
         private var frameCount = 0
         private var lastFPSTime = CACurrentMediaTime()
+        private var anchorWalkPosition: SIMD3<Float>?
 
-        init(handTracker: HandTrackingManager, currentFPS: Binding<Int>) {
+        init(handTracker: HandTrackingManager, settings: SystemSettingsStore, currentFPS: Binding<Int>) {
             self.handTracker = handTracker
+            self.settings = settings
             self._currentFPS = currentFPS
         }
 
@@ -76,9 +94,47 @@ struct SpatialEngineView: UIViewRepresentable {
                 lastFPSTime = now
                 DispatchQueue.main.async { self.currentFPS = fps }
             }
+
+            // فحص حماية المشي (Safety Boundary)
+            if safetyEnabled && settings.environment != .passthrough {
+                let pos = SIMD3<Float>(frame.camera.transform.columns.3.x,
+                                       frame.camera.transform.columns.3.y,
+                                       frame.camera.transform.columns.3.z)
+                if anchorWalkPosition == nil { anchorWalkPosition = pos }
+                let dist = simd_distance(pos, anchorWalkPosition!)
+                let walking = dist > 0.65 // إذا تحرك أكثر من 65 سم
+                if walking != settings.isWalkingSafetyTriggered {
+                    DispatchQueue.main.async { self.settings.isWalkingSafetyTriggered = walking }
+                }
+            } else {
+                anchorWalkPosition = nil
+                if settings.isWalkingSafetyTriggered {
+                    DispatchQueue.main.async { self.settings.isWalkingSafetyTriggered = false }
+                }
+            }
+
             if isMaxPerf || frameCount % 2 == 0 {
                 handTracker.processFrame(frame.capturedImage)
             }
+        }
+
+        func dragActiveWindow3D(by delta: CGPoint) {
+            guard let lastNode = windowNodes.values.first else { return }
+            lastNode.position.x += Float(delta.x) * 1.6
+            lastNode.position.y -= Float(delta.y) * 1.4
+        }
+
+        func injectKeyboardInput(_ key: String) {
+            let js: String
+            if key == "BACKSPACE" {
+                js = "var el=document.activeElement; if(el && el.value!==undefined){ el.value=el.value.slice(0,-1); el.dispatchEvent(new Event('input',{bubbles:true})); }"
+            } else if key == "ENTER" {
+                js = "var el=document.activeElement; if(el){ el.form ? el.form.submit() : el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true})); }"
+            } else {
+                let escaped = key.replacingOccurrences(of: "'", with: "\\'")
+                js = "var el=document.activeElement; if(el && el.value!==undefined){ el.value+='\(escaped)'; el.dispatchEvent(new Event('input',{bubbles:true})); }"
+            }
+            webViews.values.forEach { $0.evaluateJavaScript(js, completionHandler: nil) }
         }
 
         func syncEnvironment(_ env: VirtualEnvironment) {
@@ -110,7 +166,7 @@ struct SpatialEngineView: UIViewRepresentable {
         func clickInsideWebViews(at point: CGPoint) {
             let x = point.x * 1280
             let y = point.y * 800
-            let js = "var el = document.elementFromPoint(\(x), \(y)); if(el) el.click();"
+            let js = "var el = document.elementFromPoint(\(x), \(y)); if(el){ el.focus(); el.click(); }"
             webViews.values.forEach { $0.evaluateJavaScript(js, completionHandler: nil) }
         }
 
@@ -127,6 +183,7 @@ struct SpatialEngineView: UIViewRepresentable {
             if recenter {
                 windowNodes.values.forEach { $0.removeFromParentNode() }
                 windowNodes.removeAll()
+                anchorWalkPosition = nil
             }
 
             let parentNode = worldLocked ? arView.scene.rootNode : (arView.pointOfView ?? arView.scene.rootNode)
