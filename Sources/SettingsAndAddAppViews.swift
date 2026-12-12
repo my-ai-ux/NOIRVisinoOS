@@ -4,114 +4,174 @@ struct NOIRSettingsView: View {
     @ObservedObject var settings: SystemSettingsStore
     @ObservedObject var controllerManager: GameControllerManager
     @Binding var recenterTrigger: Bool
-
-    let availableIcons = ["globe", "play.rectangle.fill", "gamecontroller.fill", "tv.fill", "sparkles", "music.note", "message.fill", "cart.fill"]
+    @State private var selectedTab = 0 // 0 = النظام، 1 = الألعاب والتحكم
 
     var body: some View {
-        VStack(spacing: 12) {
+        let glyphs = controllerManager.activeGlyphs(override: settings.glyphStyle)
+
+        VStack(spacing: 10) {
+            // رأس النافذة
             HStack {
                 Image(systemName: "gearshape.fill").foregroundColor(.purple)
-                Text("إعدادات نظام NOIR Vision")
-                    .font(.system(size: 13, weight: .bold))
+                Text("إعدادات NOIR Vision")
+                    .font(.system(size: 12, weight: .bold))
                 Spacer()
                 Button(action: { settings.showSettingsWindow = false }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundColor(.gray)
+                    Image(systemName: "xmark.circle.fill").foregroundColor(.gray)
                 }
             }
 
+            // تبويبات الإعدادات
+            Picker("", selection: $selectedTab) {
+                Text("النظام والبيئة").tag(0)
+                Text("الألعاب والتحكم 🎮").tag(1)
+            }
+            .pickerStyle(.segmented)
+
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    // 1. وضع التتبع والمكان
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("التتبع المكاني (حركة الرأس والمشي)")
-                            .font(.system(size: 10, weight: .bold))
-                            .opacity(0.75)
-
-                        Picker("", selection: $settings.isWorldLocked6DoF) {
-                            Text("ثابت بالغرفة (6DoF)").tag(true)
-                            Text("يتبع نظرك دائماً").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .onChange(of: settings.isWorldLocked6DoF) { _, _ in
-                            recenterTrigger.toggle()
-                        }
-                    }
-
-                    // 2. مظهر النظام (داكن فحمي / أبيض زجاجي)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("مظهر النظام")
-                            .font(.system(size: 10, weight: .bold))
-                            .opacity(0.75)
-
-                        Picker("", selection: $settings.theme) {
-                            ForEach(SystemThemeMode.allCases, id: \.self) { mode in
-                                Text(mode.rawValue).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                    }
-
-                    // 3. الخلفيات الافتراضية والأصوات المحيطية
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("البيئة الخلفية والأصوات")
-                                .font(.system(size: 10, weight: .bold))
-                                .opacity(0.75)
-                            Spacer()
-                            Button(action: {
-                                settings.isSoundMuted.toggle()
-                                if settings.isSoundMuted {
-                                    SoundGenerator.shared.stop()
-                                } else {
-                                    settings.updateAmbientAudio()
+                if selectedTab == 0 {
+                    // --- تبويب 1: النظام والبيئة والقوة الكاملة ---
+                    VStack(alignment: .leading, spacing: 10) {
+                        // وضع القوة الكاملة (Overdrive)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Toggle(isOn: $settings.isMaxPerformanceMode) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "bolt.fill").foregroundColor(.yellow)
+                                    Text("وضع القوة الكاملة (Max GPU/120Hz)")
+                                        .font(.system(size: 10.5, weight: .bold))
                                 }
-                            }) {
-                                Label(settings.isSoundMuted ? "مكتوم" : "الصوت يعمل",
-                                      systemImage: settings.isSoundMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(settings.isSoundMuted ? Color.red.opacity(0.25) : Color.purple.opacity(0.25), in: Capsule())
                             }
+                            .tint(.purple)
+
+                            Text("⚠️ ملاحظة: تفعيل القوة الكاملة يرفع حرارة الجهاز ويستهلك الشحن بشكل أسرع، يُنصح بتوصيل الجوال بالشاحن.")
+                                .font(.system(size: 8.5))
+                                .foregroundColor(.orange)
+                        }
+                        .padding(8)
+                        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+
+                        // التتبع المكاني
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("حركة النوافذ في الغرفة")
+                                .font(.system(size: 9.5, weight: .bold)).opacity(0.75)
+                            Picker("", selection: $settings.isWorldLocked6DoF) {
+                                Text("ثابت بالغرفة (6DoF)").tag(true)
+                                Text("يتبع نظرك").tag(false)
+                            }
+                            .pickerStyle(.segmented)
+                            .onChange(of: settings.isWorldLocked6DoF) { _, _ in recenterTrigger.toggle() }
                         }
 
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(VirtualEnvironment.allCases) { env in
-                                    Button(action: {
-                                        settings.environment = env
-                                        settings.updateAmbientAudio()
-                                    }) {
-                                        Text(env.rawValue)
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
-                                            .background(settings.environment == env ? Color.purple : Color.gray.opacity(0.25), in: Capsule())
-                                            .foregroundColor(settings.environment == env ? .white : settings.theme.textColor)
+                        // مظهر النظام
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("مظهر النظام")
+                                .font(.system(size: 9.5, weight: .bold)).opacity(0.75)
+                            Picker("", selection: $settings.theme) {
+                                ForEach(SystemThemeMode.allCases, id: \.self) { mode in
+                                    Text(mode.rawValue).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                        }
+
+                        // البيئات والأصوات
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("الخلفيات والأصوات")
+                                    .font(.system(size: 9.5, weight: .bold)).opacity(0.75)
+                                Spacer()
+                                Button(action: {
+                                    settings.isSoundMuted.toggle()
+                                    if settings.isSoundMuted { SoundGenerator.shared.stop() }
+                                    else { settings.updateAmbientAudio() }
+                                }) {
+                                    Text(settings.isSoundMuted ? "🔇 مكتوم" : "🔊 الصوت يعمل")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color.purple.opacity(0.25), in: Capsule())
+                                }
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(VirtualEnvironment.allCases) { env in
+                                        Button(action: {
+                                            settings.environment = env
+                                            settings.updateAmbientAudio()
+                                        }) {
+                                            Text(env.rawValue)
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 5)
+                                                .background(settings.environment == env ? Color.purple : Color.gray.opacity(0.25), in: Capsule())
+                                                .foregroundColor(settings.environment == env ? .white : settings.theme.textColor)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                } else {
+                    // --- تبويب 2: الألعاب والتحكم (أزرار سوني/إكسبوكس + وضع PC) ---
+                    VStack(alignment: .leading, spacing: 10) {
+                        // اختيار شكل أزرار اليد
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("شكل أزرار يد التحكم (Glyphs)")
+                                .font(.system(size: 10, weight: .bold))
+                            Picker("", selection: $settings.glyphStyle) {
+                                ForEach(ControllerGlyphStyle.allCases, id: \.self) { style in
+                                    Text(style.rawValue).tag(style)
+                                }
+                            }
+                            .pickerStyle(.segmented)
 
-                    // 4. حالة يد التحكم (سوني / بلوتوث)
-                    HStack {
-                        Image(systemName: "gamecontroller.fill")
-                            .foregroundColor(controllerManager.isControllerConnected ? .green : .gray)
-                        Text(controllerManager.isControllerConnected ? "متصل: \(controllerManager.controllerName)" : "يد التحكم: غير متصلة (اشبك عبر البلوتوث)")
-                            .font(.system(size: 10))
+                            // معاينة الأزرار الحالية
+                            HStack(spacing: 12) {
+                                Spacer()
+                                Text("تأكيد: \(glyphs.a)").font(.system(size: 10, weight: .bold)).foregroundColor(.green)
+                                Text("رجوع: \(glyphs.b)").font(.system(size: 10, weight: .bold)).foregroundColor(.red)
+                                Text("إجراء: \(glyphs.x)").font(.system(size: 10, weight: .bold)).foregroundColor(.blue)
+                                Text("قائمة: \(glyphs.y)").font(.system(size: 10, weight: .bold)).foregroundColor(.yellow)
+                                Spacer()
+                            }
+                            .padding(.vertical, 5)
+                            .background(Color.gray.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                        }
+
+                        // وضع PC: دعم الماوس والكيبورد لأي لعبة أو تطبيق
+                        VStack(alignment: .leading, spacing: 4) {
+                            Toggle(isOn: $settings.isPCInputMode) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "desktopcomputer").foregroundColor(.cyan)
+                                    Text("وضع PC (حقن الماوس والكيبورد)")
+                                        .font(.system(size: 10, weight: .bold))
+                                }
+                            }
+                            .tint(.cyan)
+
+                            Text("يجبر جميع الألعاب والتطبيقات على العمل كنسخة كمبيوتر ودعم الماوس والكيبورد (WASD + نقر) حتى لو لم تدعمها رسمياً.")
+                                .font(.system(size: 8.5))
+                                .opacity(0.75)
+                        }
+                        .padding(8)
+                        .background(Color.cyan.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+
+                        // حالة الأجهزة المتصلة
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("الأجهزة المتصلة حالياً:")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text("• اليد: \(controllerManager.isControllerConnected ? "\(controllerManager.controllerName) (\(controllerManager.controllerBatteryLevel ?? 100)%)" : "غير متصلة")")
+                                .font(.system(size: 9))
+                            Text("• الماوس: \(controllerManager.isMouseConnected ? "متصل ✅" : "غير متصل") | الكيبورد: \(controllerManager.isKeyboardConnected ? "متصل ✅" : "غير متصل")")
+                                .font(.system(size: 9))
+                        }
                     }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.gray.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
                 }
             }
         }
         .padding(14)
-        .frame(width: 280, height: 240)
-        .background(settings.theme.surfaceColor.opacity(0.92))
+        .frame(width: 300, height: 265)
+        .background(settings.theme.surfaceColor.opacity(0.94))
         .foregroundColor(settings.theme.textColor)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.purple.opacity(0.5), lineWidth: 1))
@@ -137,11 +197,11 @@ struct AddAppSheetView: View {
                 }
             }
 
-            TextField("اسم التطبيق (مثلاً: ستريميو)", text: $name)
+            TextField("اسم التطبيق (مثلاً: GeForce NOW)", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 11))
 
-            TextField("الرابط (مثلاً: web.stremio.com)", text: $url)
+            TextField("الرابط (مثلاً: play.geforcenow.com)", text: $url)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 11))
 
@@ -171,7 +231,7 @@ struct AddAppSheetView: View {
             }
         }
         .padding(14)
-        .frame(width: 260)
+        .frame(width: 265)
         .background(settings.theme.surfaceColor.opacity(0.95))
         .foregroundColor(settings.theme.textColor)
         .clipShape(RoundedRectangle(cornerRadius: 20))
