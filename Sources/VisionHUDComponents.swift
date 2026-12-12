@@ -5,6 +5,7 @@ struct EyeViewport: View {
     @ObservedObject var voiceManager: VoiceAssistantManager
     @ObservedObject var settings: SystemSettingsStore
     @ObservedObject var controllerManager: GameControllerManager
+    @ObservedObject var hwMonitor: DeviceHardwareMonitor
     @Binding var openWindows: [SpatialAppModel]
     @Binding var recenterTrigger: Bool
     @Binding var currentFPS: Int
@@ -21,7 +22,7 @@ struct EyeViewport: View {
                     currentFPS: $currentFPS
                 )
 
-                // 2. نافذة الإعدادات أو إضافة التطبيقات إذا كانت مفتوحة
+                // 2. نافذة الإعدادات أو إضافة التطبيقات
                 if settings.showSettingsWindow {
                     NOIRSettingsView(settings: settings, controllerManager: controllerManager, recenterTrigger: $recenterTrigger)
                 }
@@ -29,18 +30,21 @@ struct EyeViewport: View {
                     AddAppSheetView(settings: settings)
                 }
 
-                // 3. عناصر التحكم (تختفي بالكامل إذا فعّل المستخدم وضع الإخفاء)
+                // 3. الشريط العلوي والسفلي ومقبض التكبير (تختفي عند تفعيل الإخفاء)
                 if !settings.hideAllHUD {
-                    // الشريط العلوي
-                    VStack {
+                    VStack(spacing: 5) {
+                        // شريط الحالة العلوي (الساعة + الواي فاي + البطارية + اليد والماوس والكيبورد)
+                        SystemStatusBarView(hwMonitor: hwMonitor, controllerManager: controllerManager, settings: settings)
+
+                        // شريط الأداء والصوت وزر الإخفاء
                         HStack(spacing: 6) {
                             HStack(spacing: 4) {
-                                Circle().fill(Color.green).frame(width: 6, height: 6)
+                                Circle().fill(settings.isMaxPerformanceMode ? Color.orange : Color.green).frame(width: 6, height: 6)
                                 Text("\(currentFPS)Hz")
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
                             }
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
+                            .padding(.vertical, 4)
                             .background(settings.theme.surfaceColor.opacity(0.85), in: Capsule())
 
                             Button(action: { voiceManager.toggleListening() }) {
@@ -48,28 +52,28 @@ struct EyeViewport: View {
                                     Image(systemName: voiceManager.isWakeActive ? "waveform.circle.fill" : "mic.fill")
                                         .foregroundColor(voiceManager.isWakeActive ? .purple : settings.theme.textColor)
                                     Text(voiceManager.assistantStatus)
-                                        .font(.system(size: 9.5, weight: .medium))
+                                        .font(.system(size: 9, weight: .medium))
                                         .lineLimit(1)
                                 }
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
+                                .padding(.vertical, 4)
                                 .background(settings.theme.surfaceColor.opacity(0.85), in: Capsule())
                             }
 
-                            // زر إخفاء كل الواجهة
                             Button(action: { withAnimation { settings.hideAllHUD = true } }) {
                                 Image(systemName: "eye.slash.fill")
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 9.5))
                                     .padding(6)
                                     .background(settings.theme.surfaceColor.opacity(0.85), in: Circle())
                             }
                         }
                         .foregroundColor(settings.theme.textColor)
-                        .padding(.top, 12)
+
                         Spacer()
                     }
+                    .padding(.top, 10)
 
-                    // مقبض التكبير والتصغير في الزاوية السفلية للنافذة النشطة
+                    // مقبض التكبير والتصغير في زاوية النافذة
                     if !openWindows.isEmpty {
                         VStack {
                             Spacer()
@@ -96,7 +100,7 @@ struct EyeViewport: View {
                         }
                     }
 
-                    // الشريط السفلي المخصص (visionOS Custom Dock)
+                    // الشريط السفلي المخصص
                     VStack {
                         Spacer()
                         HStack(spacing: 9) {
@@ -133,7 +137,6 @@ struct EyeViewport: View {
                                 }
                             }
 
-                            // زر + لإضافة أي تطبيق/رابط
                             Button(action: { settings.showAddAppModal.toggle() }) {
                                 VStack(spacing: 2) {
                                     Image(systemName: "plus")
@@ -147,7 +150,6 @@ struct EyeViewport: View {
                                 }
                             }
 
-                            // زر تطبيق الإعدادات
                             Button(action: { settings.showSettingsWindow.toggle() }) {
                                 VStack(spacing: 2) {
                                     Image(systemName: "gearshape.fill")
@@ -168,7 +170,6 @@ struct EyeViewport: View {
                         .padding(.bottom, 12)
                     }
                 } else {
-                    // زر صغير شبه شفاف لإظهار الواجهة مرة ثانية
                     VStack {
                         HStack {
                             Spacer()
@@ -186,7 +187,7 @@ struct EyeViewport: View {
                     }
                 }
 
-                // 4. مؤشر اليد أو يد السوني
+                // 4. مؤشر تتبع اليد
                 if let point = handTracker.cursorPosition {
                     Circle()
                         .fill(handTracker.isPinching ? Color.purple : Color.white.opacity(0.9))
