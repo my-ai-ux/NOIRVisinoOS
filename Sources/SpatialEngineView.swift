@@ -6,10 +6,12 @@ import WebKit
 struct SpatialEngineView: UIViewRepresentable {
     @ObservedObject var handTracker: HandTrackingManager
     @ObservedObject var settings: SystemSettingsStore
+    @ObservedObject var controllerManager: GameControllerManager
     @Binding var openWindows: [SpatialAppModel]
     @Binding var recenterTrigger: Bool
     @Binding var currentFPS: Int
     @Binding var pendingKeyInput: String?
+    let viewportSize: CGSize
 
     func makeUIView(context: Context) -> ARSCNView {
         let arView = ARSCNView()
@@ -35,23 +37,24 @@ struct SpatialEngineView: UIViewRepresentable {
         context.coordinator.isPCMode = settings.isPCInputMode
         context.coordinator.safetyEnabled = settings.safetyBoundaryEnabled
 
-        // تطبيق حماية المشي: إذا المستخدم مشى بعيداً، افتح الكاميرا الحقيقية فوراً
         let effectiveEnv = settings.isWalkingSafetyTriggered ? .passthrough : settings.environment
         context.coordinator.syncEnvironment(effectiveEnv)
         context.coordinator.syncWindows(openWindows, recenter: recenterTrigger, worldLocked: settings.isWorldLocked6DoF)
 
-        // السحب الحر بالهواء للنافذة النشطة
         if handTracker.dragDelta3D != .zero {
             context.coordinator.dragActiveWindow3D(by: handTracker.dragDelta3D)
         } else if abs(handTracker.scrollDeltaY) > 2 {
             context.coordinator.scrollActiveWebViews(by: handTracker.scrollDeltaY)
         }
 
-        if handTracker.pinchJustTriggered, let cursor = handTracker.cursorPosition, cursor.y <= 0.72 {
-            context.coordinator.clickInsideWebViews(at: cursor)
+        // عند ضم الأصابع بالهواء: أولاً يفحص أزرار الواجهة والقائمة السفلية، وإذا لم يضغط زراً يضغط داخل النافذة 3D
+        if handTracker.pinchJustTriggered, let cursor = handTracker.cursorPosition {
+            let hitHUD = AirTouchRouter.shared.triggerAirClick(at: cursor, in: viewportSize)
+            if !hitHUD {
+                context.coordinator.clickInsideWebViews(at: cursor)
+            }
         }
 
-        // إرسال حروف الكيبورد العائم إلى المتصفح
         if let key = pendingKeyInput {
             context.coordinator.injectKeyboardInput(key)
             DispatchQueue.main.async { self.pendingKeyInput = nil }
@@ -59,13 +62,15 @@ struct SpatialEngineView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(handTracker: handTracker, settings: settings, currentFPS: $currentFPS)
+        Coordinator(handTracker: handTracker, settings: settings, controllerManager: controllerManager, currentFPS: $currentFPS, recenterTrigger: $recenterTrigger)
     }
 
     class Coordinator: NSObject, ARSessionDelegate, ARSCNViewDelegate {
         let handTracker: HandTrackingManager
         let settings: SystemSettingsStore
+        let controllerManager: GameControllerManager
         @Binding var currentFPS: Int
+        @Binding var recenterTrigger: Bool
         weak var arView: ARSCNView?
         var isMaxPerf: Bool = false
         var isPCMode: Bool = true
@@ -73,16 +78,19 @@ struct SpatialEngineView: UIViewRepresentable {
 
         private var windowNodes: [UUID: SCNNode] = [:]
         private var webViews: [UUID: WKWebView] = [:]
+        private var hostingControllers: [UUID: UIHostingController<AnyView>] = [:]
         private var envSphereNode: SCNNode?
         private var currentEnv: VirtualEnvironment = .passthrough
         private var frameCount = 0
         private var lastFPSTime = CACurrentMediaTime()
         private var anchorWalkPosition: SIMD3<Float>?
 
-        init(handTracker: HandTrackingManager, settings: SystemSettingsStore, currentFPS: Binding<Int>) {
+        init(handTracker: HandTrackingManager, settings: SystemSettingsStore, controllerManager: GameControllerManager, currentFPS: Binding<Int>, recenterTrigger: Binding<Bool>) {
             self.handTracker = handTracker
             self.settings = settings
+            self.controllerManager = controllerManager
             self._currentFPS = currentFPS
+            self._recenterTrigger = recenterTrigger
         }
 
         func session(_ session: ARSession, didUpdate frame: ARFrame) {
@@ -95,14 +103,13 @@ struct SpatialEngineView: UIViewRepresentable {
                 DispatchQueue.main.async { self.currentFPS = fps }
             }
 
-            // فحص حماية المشي (Safety Boundary)
             if safetyEnabled && settings.environment != .passthrough {
                 let pos = SIMD3<Float>(frame.camera.transform.columns.3.x,
                                        frame.camera.transform.columns.3.y,
                                        frame.camera.transform.columns.3.z)
                 if anchorWalkPosition == nil { anchorWalkPosition = pos }
                 let dist = simd_distance(pos, anchorWalkPosition!)
-                let walking = dist > 0.65 // إذا تحرك أكثر من 65 سم
+                let walking = dist > 0.65
                 if walking != settings.isWalkingSafetyTriggered {
                     DispatchQueue.main.async { self.settings.isWalkingSafetyTriggered = walking }
                 }
@@ -168,6 +175,16 @@ struct SpatialEngineView: UIViewRepresentable {
             let y = point.y * 800
             let js = "var el = document.elementFromPoint(\(x), \(y)); if(el){ el.focus(); el.click(); }"
             webViews.values.forEach { $0.evaluateJavaScript(js, completionHandler: nil) }
+
+            // دعم الضغط بالهواء داخل نافذة الإعدادات الـ 3D الطافية
+            for (_, host) in hostingControllers {
+                let viewPt = CGPoint(x: point.x * host.view.bounds.width, y: point.y * host.view.bounds.height)
+                if let hitView = host.view.hitTest(viewPt, with: nil) {
+                    if let control = hitView as? UIControl {
+                        control.sendActions(for: .touchUpInside)
+                    }
+                }
+            }
         }
 
         func syncWindows(_ apps: [SpatialAppModel], recenter: Bool, worldLocked: Bool) {
@@ -178,6 +195,7 @@ struct SpatialEngineView: UIViewRepresentable {
                 node.removeFromParentNode()
                 windowNodes.removeValue(forKey: id)
                 webViews.removeValue(forKey: id)
+                hostingControllers.removeValue(forKey: id)
             }
 
             if recenter {
@@ -197,43 +215,63 @@ struct SpatialEngineView: UIViewRepresentable {
                 }
 
                 let plane = SCNPlane(width: app.width, height: app.height)
-                plane.cornerRadius = 0.032
-
-                let webView = webViews[app.id] ?? {
-                    let config = WKWebViewConfiguration()
-                    config.allowsInlineMediaPlayback = true
-                    if isPCMode {
-                        let pcBridgeJS = """
-                        window.addEventListener('keydown', function(e) {
-                            const keyMap = {'KeyW':[0,-1],'ArrowUp':[0,-1],'KeyS':[0,1],'ArrowDown':[0,1],'KeyA':[-1,0],'ArrowLeft':[-1,0],'KeyD':[1,0],'ArrowRight':[1,0]};
-                            if(keyMap[e.code]) {
-                                const cx = window.innerWidth/2 + keyMap[e.code][0]*80;
-                                const cy = window.innerHeight/2 + keyMap[e.code][1]*80;
-                                const el = document.elementFromPoint(cx, cy);
-                                if(el) el.dispatchEvent(new TouchEvent('touchstart', {bubbles:true}));
-                            }
-                            if(e.code === 'Space' || e.code === 'Enter') {
-                                const el = document.elementFromPoint(window.innerWidth/2, window.innerHeight/2);
-                                if(el) el.click();
-                            }
-                        });
-                        """
-                        let script = WKUserScript(source: pcBridgeJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
-                        config.userContentController.addUserScript(script)
-                    }
-                    let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), configuration: config)
-                    wv.customUserAgent = isPCMode
-                        ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                        : "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
-                    if let url = URL(string: app.url) { wv.load(URLRequest(url: url)) }
-                    webViews[app.id] = wv
-                    return wv
-                }()
+                plane.cornerRadius = 0.036
 
                 let mat = SCNMaterial()
-                mat.diffuse.contents = webView
                 mat.isDoubleSided = true
                 mat.lightingModel = .constant
+
+                if app.isSettingsWindow {
+                    // عرض الإعدادات كصفحة 3D زجاجية طافية في الفضاء تماماً مثل المتصفح!
+                    let host = hostingControllers[app.id] ?? {
+                        let settingsView = AnyView(
+                            SpatialSettingsPageView(
+                                settings: settings,
+                                controllerManager: controllerManager,
+                                recenterTrigger: $recenterTrigger
+                            )
+                        )
+                        let hc = UIHostingController(rootView: settingsView)
+                        hc.view.frame = CGRect(x: 0, y: 0, width: 960, height: 640)
+                        hc.view.backgroundColor = .clear
+                        hostingControllers[app.id] = hc
+                        return hc
+                    }()
+                    mat.diffuse.contents = host.view
+                } else {
+                    let webView = webViews[app.id] ?? {
+                        let config = WKWebViewConfiguration()
+                        config.allowsInlineMediaPlayback = true
+                        if isPCMode {
+                            let pcBridgeJS = """
+                            window.addEventListener('keydown', function(e) {
+                                const keyMap = {'KeyW':[0,-1],'ArrowUp':[0,-1],'KeyS':[0,1],'ArrowDown':[0,1],'KeyA':[-1,0],'ArrowLeft':[-1,0],'KeyD':[1,0],'ArrowRight':[1,0]};
+                                if(keyMap[e.code]) {
+                                    const cx = window.innerWidth/2 + keyMap[e.code][0]*80;
+                                    const cy = window.innerHeight/2 + keyMap[e.code][1]*80;
+                                    const el = document.elementFromPoint(cx, cy);
+                                    if(el) el.dispatchEvent(new TouchEvent('touchstart', {bubbles:true}));
+                                }
+                                if(e.code === 'Space' || e.code === 'Enter') {
+                                    const el = document.elementFromPoint(window.innerWidth/2, window.innerHeight/2);
+                                    if(el) el.click();
+                                }
+                            });
+                            """
+                            let script = WKUserScript(source: pcBridgeJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+                            config.userContentController.addUserScript(script)
+                        }
+                        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), configuration: config)
+                        wv.customUserAgent = isPCMode
+                            ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                            : "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
+                        if let url = URL(string: app.url) { wv.load(URLRequest(url: url)) }
+                        webViews[app.id] = wv
+                        return wv
+                    }()
+                    mat.diffuse.contents = webView
+                }
+
                 plane.materials = [mat]
 
                 let node = SCNNode(geometry: plane)
