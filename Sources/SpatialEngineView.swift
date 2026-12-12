@@ -5,10 +5,9 @@ import WebKit
 
 struct SpatialEngineView: UIViewRepresentable {
     @ObservedObject var handTracker: HandTrackingManager
+    @ObservedObject var settings: SystemSettingsStore
     @Binding var openWindows: [SpatialAppModel]
     @Binding var recenterTrigger: Bool
-    @Binding var cinemaMode: Bool
-    @Binding var headLockMode: Bool
     @Binding var currentFPS: Int
 
     func makeUIView(context: Context) -> ARSCNView {
@@ -30,7 +29,9 @@ struct SpatialEngineView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ARSCNView, context: Context) {
-        context.coordinator.syncWindows(openWindows, recenter: recenterTrigger, cinema: cinemaMode, headLock: headLockMode)
+        context.coordinator.syncEnvironment(settings.environment)
+        context.coordinator.syncWindows(openWindows, recenter: recenterTrigger, worldLocked: settings.isWorldLocked6DoF)
+
         if abs(handTracker.scrollDeltaY) > 2 {
             context.coordinator.scrollActiveWebViews(by: handTracker.scrollDeltaY)
         }
@@ -49,7 +50,8 @@ struct SpatialEngineView: UIViewRepresentable {
         weak var arView: ARSCNView?
         private var windowNodes: [UUID: SCNNode] = [:]
         private var webViews: [UUID: WKWebView] = [:]
-        private var cinemaSphere: SCNNode?
+        private var envSphereNode: SCNNode?
+        private var currentEnv: VirtualEnvironment = .passthrough
         private var frameCount = 0
         private var lastFPSTime = CACurrentMediaTime()
 
@@ -72,39 +74,41 @@ struct SpatialEngineView: UIViewRepresentable {
             }
         }
 
+        func syncEnvironment(_ env: VirtualEnvironment) {
+            guard let arView = arView, env != currentEnv else { return }
+            currentEnv = env
+            envSphereNode?.removeFromParentNode()
+            envSphereNode = nil
+
+            guard env != .passthrough else { return }
+
+            let sphere = SCNSphere(radius: 4.5)
+            let mat = SCNMaterial()
+            mat.diffuse.contents = env.skyColor
+            mat.isDoubleSided = true
+            sphere.materials = [mat]
+
+            let node = SCNNode(geometry: sphere)
+            arView.scene.rootNode.addChildNode(node)
+            envSphereNode = node
+        }
+
         func scrollActiveWebViews(by deltaY: CGFloat) {
             for (_, webView) in webViews {
-                let currentOffset = webView.scrollView.contentOffset
-                let newY = max(0, currentOffset.y - deltaY)
-                webView.scrollView.setContentOffset(CGPoint(x: currentOffset.x, y: newY), animated: false)
+                let offset = webView.scrollView.contentOffset
+                webView.scrollView.setContentOffset(CGPoint(x: offset.x, y: max(0, offset.y - deltaY)), animated: false)
             }
         }
 
-        func clickInsideWebViews(at normalizedPoint: CGPoint) {
-            let x = normalizedPoint.x * 1024
-            let y = normalizedPoint.y * 640
+        func clickInsideWebViews(at point: CGPoint) {
+            let x = point.x * 1280
+            let y = point.y * 800
             let js = "var el = document.elementFromPoint(\(x), \(y)); if(el) el.click();"
-            for (_, webView) in webViews {
-                webView.evaluateJavaScript(js, completionHandler: nil)
-            }
+            webViews.values.forEach { $0.evaluateJavaScript(js, completionHandler: nil) }
         }
 
-        func syncWindows(_ apps: [SpatialAppModel], recenter: Bool, cinema: Bool, headLock: Bool) {
+        func syncWindows(_ apps: [SpatialAppModel], recenter: Bool, worldLocked: Bool) {
             guard let arView = arView else { return }
-
-            if cinema && cinemaSphere == nil {
-                let sphere = SCNSphere(radius: 3.0)
-                let mat = SCNMaterial()
-                mat.diffuse.contents = UIColor.black.withAlphaComponent(0.84)
-                mat.isDoubleSided = true
-                sphere.materials = [mat]
-                let node = SCNNode(geometry: sphere)
-                arView.scene.rootNode.addChildNode(node)
-                cinemaSphere = node
-            } else if !cinema, let existing = cinemaSphere {
-                existing.removeFromParentNode()
-                cinemaSphere = nil
-            }
 
             let activeIDs = Set(apps.map { $0.id })
             for (id, node) in windowNodes where !activeIDs.contains(id) {
@@ -118,48 +122,55 @@ struct SpatialEngineView: UIViewRepresentable {
                 windowNodes.removeAll()
             }
 
-            let parentNode = headLock ? (arView.pointOfView ?? arView.scene.rootNode) : arView.scene.rootNode
-            let offsets: [Float] = [0.0, -0.75, 0.75]
+            let parentNode = worldLocked ? arView.scene.rootNode : (arView.pointOfView ?? arView.scene.rootNode)
+            let offsets: [Float] = [0.0, -0.78, 0.78]
 
             for (index, app) in apps.enumerated() {
-                if windowNodes[app.id] == nil {
-                    let scale: CGFloat = cinema ? 1.35 : 1.0
-                    let plane = SCNPlane(width: 0.65 * scale, height: 0.40 * scale)
-                    plane.cornerRadius = 0.03
-
-                    let webView = webViews[app.id] ?? {
-                        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 640))
-                        wv.configuration.allowsInlineMediaPlayback = true
-                        if let url = URL(string: app.url) { wv.load(URLRequest(url: url)) }
-                        webViews[app.id] = wv
-                        return wv
-                    }()
-
-                    let mat = SCNMaterial()
-                    mat.diffuse.contents = webView
-                    mat.isDoubleSided = true
-                    mat.lightingModel = .constant
-                    plane.materials = [mat]
-
-                    let node = SCNNode(geometry: plane)
-                    let xOffset = index < offsets.count ? offsets[index] : 0
-
-                    if headLock {
-                        node.position = SCNVector3(xOffset, 0, -0.95)
-                        node.eulerAngles.y = -xOffset * 0.45
-                    } else if let camTransform = arView.session.currentFrame?.camera.transform {
-                        var trans = matrix_identity_float4x4
-                        trans.columns.3.x = xOffset
-                        trans.columns.3.z = -0.95
-                        node.simdTransform = simd_mul(camTransform, trans)
-                        node.eulerAngles.x = 0
-                        node.eulerAngles.z = 0
-                        node.eulerAngles.y -= xOffset * 0.45
-                    }
-
-                    parentNode.addChildNode(node)
-                    windowNodes[app.id] = node
+                if let existingNode = windowNodes[app.id], let plane = existingNode.geometry as? SCNPlane {
+                    // تحديث الحجم فوراً إذا المستخدم سحب زاوية التكبير/التصغير
+                    plane.width = app.width
+                    plane.height = app.height
+                    continue
                 }
+
+                let plane = SCNPlane(width: app.width, height: app.height)
+                plane.cornerRadius = 0.032
+
+                let webView = webViews[app.id] ?? {
+                    let config = WKWebViewConfiguration()
+                    config.allowsInlineMediaPlayback = true
+                    let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), configuration: config)
+                    // تفعيل دعم Gamepad API داخل المتصفح للألعاب السحابية
+                    wv.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+                    if let url = URL(string: app.url) { wv.load(URLRequest(url: url)) }
+                    webViews[app.id] = wv
+                    return wv
+                }()
+
+                let mat = SCNMaterial()
+                mat.diffuse.contents = webView
+                mat.isDoubleSided = true
+                mat.lightingModel = .constant
+                plane.materials = [mat]
+
+                let node = SCNNode(geometry: plane)
+                let xOffset = index < offsets.count ? offsets[index] : 0
+
+                if !worldLocked {
+                    node.position = SCNVector3(xOffset, 0, -0.95)
+                    node.eulerAngles.y = -xOffset * 0.45
+                } else if let camTransform = arView.session.currentFrame?.camera.transform {
+                    var trans = matrix_identity_float4x4
+                    trans.columns.3.x = xOffset
+                    trans.columns.3.z = -0.95
+                    node.simdTransform = simd_mul(camTransform, trans)
+                    node.eulerAngles.x = 0
+                    node.eulerAngles.z = 0
+                    node.eulerAngles.y -= xOffset * 0.45
+                }
+
+                parentNode.addChildNode(node)
+                windowNodes[app.id] = node
             }
         }
     }
