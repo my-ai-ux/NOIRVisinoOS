@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// صفحة الإعدادات الزجاجية بنمط iOS 27 (تفتح كنافذة 3D عائمة بالغرفة تماماً مثل المتصفح)
 struct SpatialSettingsPageView: View {
     @ObservedObject var settings: SystemSettingsStore
     @ObservedObject var controllerManager: GameControllerManager
@@ -11,12 +10,14 @@ struct SpatialSettingsPageView: View {
         let glyphs = controllerManager.activeGlyphs(override: settings.glyphStyle)
 
         VStack(spacing: 16) {
-            // شريط عنوان الصفحة الزجاجي
             HStack {
                 ZStack {
-                    Circle().fill(LinearGradient(colors: [.purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    Circle()
+                        .fill(LinearGradient(colors: [.purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
                         .frame(width: 38, height: 38)
-                    Image(systemName: "gearshape.fill").font(.system(size: 18)).foregroundColor(.white)
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 18))
+                        .foregroundColor(.white)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("إعدادات نظام NOIR Vision")
@@ -29,7 +30,6 @@ struct SpatialSettingsPageView: View {
             }
             .padding(.bottom, 4)
 
-            // أزرار التبويب الكبيرة لسهولة الضغط باليد في الهواء
             HStack(spacing: 12) {
                 Button(action: { selectedTab = 0 }) {
                     Text("النظام والبيئة والأداء")
@@ -49,7 +49,6 @@ struct SpatialSettingsPageView: View {
 
             if selectedTab == 0 {
                 VStack(spacing: 14) {
-                    // وضع القوة الكاملة
                     Button(action: { settings.isMaxPerformanceMode.toggle() }) {
                         HStack {
                             Image(systemName: "bolt.fill").font(.system(size: 20)).foregroundColor(.yellow)
@@ -71,7 +70,6 @@ struct SpatialSettingsPageView: View {
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
                     }
 
-                    // حماية المشي
                     Button(action: { settings.safetyBoundaryEnabled.toggle() }) {
                         HStack {
                             Image(systemName: "figure.walk.motion").font(.system(size: 20)).foregroundColor(.green)
@@ -88,7 +86,6 @@ struct SpatialSettingsPageView: View {
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
                     }
 
-                    // تثبيت النوافذ
                     Button(action: {
                         settings.isWorldLocked6DoF.toggle()
                         recenterTrigger.toggle()
@@ -108,7 +105,6 @@ struct SpatialSettingsPageView: View {
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
                     }
 
-                    // اختيار البيئة
                     HStack(spacing: 10) {
                         ForEach(VirtualEnvironment.allCases) { env in
                             Button(action: {
@@ -126,7 +122,6 @@ struct SpatialSettingsPageView: View {
                 }
             } else {
                 VStack(spacing: 14) {
-                    // أزرار سوني / إكسبوكس
                     VStack(alignment: .leading, spacing: 10) {
                         Text("رموز أزرار يد التحكم (Glyphs): \(glyphs.a) \(glyphs.b) \(glyphs.x) \(glyphs.y)")
                             .font(.system(size: 16, weight: .bold))
@@ -145,7 +140,6 @@ struct SpatialSettingsPageView: View {
                     .padding(14)
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
 
-                    // وضع PC
                     Button(action: { settings.isPCInputMode.toggle() }) {
                         HStack {
                             Image(systemName: "desktopcomputer").font(.system(size: 20)).foregroundColor(.cyan)
@@ -185,7 +179,6 @@ struct SpatialSettingsPageView: View {
     }
 }
 
-/// مكتبة التطبيقات الزجاجية الجاهزة (تختار تطبيقاتك بضغطة يدك في الهواء بدون كتابة روابط!)
 struct AppLibraryDrawerView: View {
     @ObservedObject var settings: SystemSettingsStore
     var onLaunchNow: (SpatialAppModel) -> Void
@@ -206,13 +199,16 @@ struct AppLibraryDrawerView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 54))], spacing: 10) {
                 ForEach(SystemSettingsStore.builtInLibrary) { app in
                     let inDock = settings.dockApps.contains(where: { $0.title == app.title })
+                    let appColor = Color(hex: app.colorHex)
+
                     VStack(spacing: 4) {
                         ZStack(alignment: .topTrailing) {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color(hex: app.colorHex).gradient)
+                                .fill(LinearGradient(colors: [appColor, appColor.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
                                 .frame(width: 38, height: 38)
                                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.35), lineWidth: 1))
-                                .shadow(color: Color(hex: app.colorHex).opacity(0.45), radius: 5)
+                                .shadow(color: appColor.opacity(0.45), radius: 5)
+
                             Image(systemName: app.icon)
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundColor(.white)
