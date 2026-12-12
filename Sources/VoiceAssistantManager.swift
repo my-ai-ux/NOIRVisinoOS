@@ -4,8 +4,8 @@ import AVFoundation
 
 class VoiceAssistantManager: ObservableObject {
     @Published var isListening = false
-    @Published var lastTranscript = ""
-    @Published var assistantStatus = "قل \"نوير\" أو اضغط المايك"
+    @Published var isWakeActive = false
+    @Published var assistantStatus = "قل: NOIR شغل"
 
     private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "ar-SA"))
     private let audioEngine = AVAudioEngine()
@@ -27,7 +27,7 @@ class VoiceAssistantManager: ObservableObject {
             if status == .authorized {
                 AVAudioApplication.requestRecordPermission { granted in
                     if granted {
-                        DispatchQueue.main.async { self.startListening() }
+                        DispatchQueue.main.async { self.startContinuousListening() }
                     }
                 }
             }
@@ -35,14 +35,10 @@ class VoiceAssistantManager: ObservableObject {
     }
 
     func toggleListening() {
-        if isListening {
-            stopListening()
-        } else {
-            requestPermissionsAndStart()
-        }
+        if isListening { stopListening() } else { requestPermissionsAndStart() }
     }
 
-    func startListening() {
+    func startContinuousListening() {
         stopListening()
 
         let audioSession = AVAudioSession.sharedInstance()
@@ -57,8 +53,8 @@ class VoiceAssistantManager: ObservableObject {
         }
 
         let inputNode = audioEngine.inputNode
-        let recordingFormat = inputNode.outputFormat(forBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { buffer, _ in
+        let format = inputNode.outputFormat(forBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             recognitionRequest.append(buffer)
         }
 
@@ -67,21 +63,18 @@ class VoiceAssistantManager: ObservableObject {
 
         DispatchQueue.main.async {
             self.isListening = true
-            self.assistantStatus = "أسمعك..."
+            self.assistantStatus = self.isWakeActive ? "NOIR مفعل - أمرك؟" : "قل: NOIR شغل"
         }
 
         recognitionTask = speechRecognizer?.recognitionTask(with: recognitionRequest) { [weak self] result, error in
             guard let self = self else { return }
             if let result = result {
-                let text = result.bestTranscription.formattedString
-                DispatchQueue.main.async {
-                    self.lastTranscript = text
-                    self.parseCommand(text.lowercased())
-                }
+                let text = result.bestTranscription.formattedString.lowercased()
+                DispatchQueue.main.async { self.processContinuousSpeech(text) }
             }
             if error != nil || (result?.isFinal ?? false) {
-                DispatchQueue.main.async {
-                    self.stopListening()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    if self.isListening { self.startContinuousListening() }
                 }
             }
         }
@@ -95,35 +88,66 @@ class VoiceAssistantManager: ObservableObject {
         recognitionRequest = nil
         recognitionTask = nil
         isListening = false
-        assistantStatus = "جاهز"
     }
 
-    private func parseCommand(_ text: String) {
+    private func processContinuousSpeech(_ text: String) {
+        // 1. أمر التفعيل: NOIR شغل
+        if !isWakeActive && (text.contains("noir شغل") || text.contains("نوير شغل")) {
+            isWakeActive = true
+            speak("هلا، معك نوير")
+            assistantStatus = "NOIR مفعل - أمرك؟"
+            restartBuffer()
+            return
+        }
+
+        // 2. أمر الإيقاف: NOIR طف
+        if isWakeActive && (text.contains("noir طف") || text.contains("نوير طف") || text.contains("نوير طفي")) {
+            isWakeActive = false
+            speak("تم الإيقاف")
+            assistantStatus = "قل: NOIR شغل"
+            restartBuffer()
+            return
+        }
+
+        // 3. تنفيذ الأوامر فقط إذا كان NOIR مفعل
+        guard isWakeActive else { return }
+
         if text.contains("يوتيوب") || text.contains("youtube") {
-            executeAndRespond(.openApp("YouTube"), reply: "تم فتح يوتيوب")
+            execute(.openApp("YouTube"), reply: "تم فتح يوتيوب")
         } else if text.contains("سفاري") || text.contains("متصفح") || text.contains("safari") {
-            executeAndRespond(.openApp("Safari"), reply: "تم فتح المتصفح")
-        } else if text.contains("ذكاء") || text.contains("نوير") || text.contains("ai") {
-            executeAndRespond(.openApp("NOIR AI"), reply: "تفضل، مساعد نوير معك")
-        } else if text.contains("سكر") || text.contains("اغلق") || text.contains("close") {
-            executeAndRespond(.closeAll, reply: "تم إغلاق جميع النوافذ")
-        } else if text.contains("رتب") || text.contains("نصف") || text.contains("recenter") {
-            executeAndRespond(.recenterWindows, reply: "تمت إعادة توسيط النوافذ أمامك")
+            execute(.openApp("Safari"), reply: "تم فتح المتصفح")
+        } else if text.contains("ذكاء") || text.contains("ai") {
+            execute(.openApp("NOIR AI"), reply: "تم فتح نوير الذكي")
+        } else if text.contains("سكر") || text.contains("اغلق") {
+            execute(.closeAll, reply: "تم إغلاق النوافذ")
+        } else if text.contains("رتب") || text.contains("توسيط") {
+            execute(.recenterWindows, reply: "تم التوسيط")
         } else if text.contains("ابحث عن ") {
             let query = text.components(separatedBy: "ابحث عن ").last ?? ""
-            if !query.isEmpty {
-                executeAndRespond(.searchWeb(query), reply: "جاري البحث عن \(query)")
+            if query.count > 2 {
+                execute(.searchWeb(query), reply: "جاري البحث عن \(query)")
             }
         }
     }
 
-    private func executeAndRespond(_ action: VoiceAction, reply: String) {
-        stopListening()
+    private func execute(_ action: VoiceAction, reply: String) {
         onCommandExecuted?(action)
         assistantStatus = reply
-        let utterance = AVSpeechUtterance(string: reply)
+        speak(reply)
+        restartBuffer()
+    }
+
+    private func restartBuffer() {
+        // تفريغ النص القديم حتى لا يتكرر تنفيذ نفس الأمر
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            if self.isListening { self.startContinuousListening() }
+        }
+    }
+
+    private func speak(_ text: String) {
+        let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: "ar-SA")
-        utterance.rate = 0.52
+        utterance.rate = 0.54
         synthesizer.speak(utterance)
     }
 }
