@@ -69,7 +69,7 @@ struct ContentView: View {
                 .ignoresSafeArea()
             }
 
-            // زر تبديل وضع النظارة / الشاشة الكاملة
+            // زر تبديل وضع النظارة (مقسوم) / الشاشة الكاملة
             VStack {
                 HStack {
                     Spacer()
@@ -89,6 +89,8 @@ struct ContentView: View {
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
             setupVoiceCommands()
+            // تشغيل الاستماع المستمر تلقائياً (ينتظر كلمة: NOIR شغل)
+            voiceManager.requestPermissionsAndStart()
         }
         .onChange(of: handTracker.pinchJustTriggered) { _, clicked in
             if clicked, let cursor = handTracker.cursorPosition {
@@ -121,11 +123,14 @@ struct ContentView: View {
     }
 
     private func handleHandPinch(at normalizedPoint: CGPoint) {
-        // إذا ضم المستخدم أصابعه في منطقة الشريط السفلي يفتح/يبدل التطبيقات
+        // إذا ضم المستخدم أصابعه في منطقة الشريط السفلي يفتح أو يبدل التطبيقات
         if normalizedPoint.y > 0.78 {
-            let index = Int(normalizedPoint.x * CGFloat(apps.count))
+            let totalButtons = apps.count + 1 // +1 لزر التوسيط
+            let index = Int(normalizedPoint.x * CGFloat(totalButtons))
             if index >= 0 && index < apps.count {
-                activeApp = apps[index]
+                activeApp = (activeApp?.id == apps[index].id) ? nil : apps[index]
+            } else if index == apps.count {
+                recenterTrigger.toggle()
             }
         }
     }
