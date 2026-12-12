@@ -1,4 +1,4 @@
-name: Build iOS IPA & Android APK
+name: Build Complete NOIR Vision OS (iOS + Android)
 
 on:
   push:
@@ -12,10 +12,28 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Generate & Build iOS IPA
+      - name: Generate App Icon & Xcode Project
         working-directory: ios
         run: |
+          mkdir -p Assets.xcassets/AppIcon.appiconset
+          python3 -c '
+          import struct, zlib
+          w = h = 1024
+          raw = b"".join(b"\x00" + b"\x16\x0d\x28\xff" * w for _ in range(h))
+          def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+          open("Assets.xcassets/AppIcon.appiconset/icon.png", "wb").write(png)
+          '
+          cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images" : [{"filename" : "icon.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024"}],
+            "info" : {"author" : "xcode", "version" : 1}
+          }
+          EOF
           xcodegen generate
+      - name: Build Unsigned IPA
+        working-directory: ios
+        run: |
           xcodebuild archive \
             -project NOIRVisionOS.xcodeproj \
             -scheme NOIRVisionOS \
@@ -37,6 +55,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Download MediaPipe Hand Landmarker Model
+        run: |
+          mkdir -p android/app/src/main/assets
+          curl -L -o android/app/src/main/assets/hand_landmarker.task https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
