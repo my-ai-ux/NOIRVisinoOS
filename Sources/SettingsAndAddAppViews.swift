@@ -4,13 +4,12 @@ struct NOIRSettingsView: View {
     @ObservedObject var settings: SystemSettingsStore
     @ObservedObject var controllerManager: GameControllerManager
     @Binding var recenterTrigger: Bool
-    @State private var selectedTab = 0 // 0 = النظام، 1 = الألعاب والتحكم
+    @State private var selectedTab = 0
 
     var body: some View {
         let glyphs = controllerManager.activeGlyphs(override: settings.glyphStyle)
 
         VStack(spacing: 10) {
-            // رأس النافذة
             HStack {
                 Image(systemName: "gearshape.fill").foregroundColor(.purple)
                 Text("إعدادات NOIR Vision")
@@ -21,7 +20,6 @@ struct NOIRSettingsView: View {
                 }
             }
 
-            // تبويبات الإعدادات
             Picker("", selection: $selectedTab) {
                 Text("النظام والبيئة").tag(0)
                 Text("الألعاب والتحكم 🎮").tag(1)
@@ -30,9 +28,7 @@ struct NOIRSettingsView: View {
 
             ScrollView {
                 if selectedTab == 0 {
-                    // --- تبويب 1: النظام والبيئة والقوة الكاملة ---
                     VStack(alignment: .leading, spacing: 10) {
-                        // وضع القوة الكاملة (Overdrive)
                         VStack(alignment: .leading, spacing: 4) {
                             Toggle(isOn: $settings.isMaxPerformanceMode) {
                                 HStack(spacing: 5) {
@@ -50,7 +46,15 @@ struct NOIRSettingsView: View {
                         .padding(8)
                         .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
 
-                        // التتبع المكاني
+                        Toggle(isOn: $settings.safetyBoundaryEnabled) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "figure.walk.motion").foregroundColor(.green)
+                                Text("حماية المشي (فتح الكاميرا تلقائياً عند الحركة)")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                        }
+                        .tint(.green)
+
                         VStack(alignment: .leading, spacing: 4) {
                             Text("حركة النوافذ في الغرفة")
                                 .font(.system(size: 9.5, weight: .bold)).opacity(0.75)
@@ -62,7 +66,6 @@ struct NOIRSettingsView: View {
                             .onChange(of: settings.isWorldLocked6DoF) { _, _ in recenterTrigger.toggle() }
                         }
 
-                        // مظهر النظام
                         VStack(alignment: .leading, spacing: 4) {
                             Text("مظهر النظام")
                                 .font(.system(size: 9.5, weight: .bold)).opacity(0.75)
@@ -74,7 +77,6 @@ struct NOIRSettingsView: View {
                             .pickerStyle(.segmented)
                         }
 
-                        // البيئات والأصوات
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text("الخلفيات والأصوات")
@@ -112,9 +114,7 @@ struct NOIRSettingsView: View {
                         }
                     }
                 } else {
-                    // --- تبويب 2: الألعاب والتحكم (أزرار سوني/إكسبوكس + وضع PC) ---
                     VStack(alignment: .leading, spacing: 10) {
-                        // اختيار شكل أزرار اليد
                         VStack(alignment: .leading, spacing: 5) {
                             Text("شكل أزرار يد التحكم (Glyphs)")
                                 .font(.system(size: 10, weight: .bold))
@@ -125,7 +125,6 @@ struct NOIRSettingsView: View {
                             }
                             .pickerStyle(.segmented)
 
-                            // معاينة الأزرار الحالية
                             HStack(spacing: 12) {
                                 Spacer()
                                 Text("تأكيد: \(glyphs.a)").font(.system(size: 10, weight: .bold)).foregroundColor(.green)
@@ -138,7 +137,6 @@ struct NOIRSettingsView: View {
                             .background(Color.gray.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
                         }
 
-                        // وضع PC: دعم الماوس والكيبورد لأي لعبة أو تطبيق
                         VStack(alignment: .leading, spacing: 4) {
                             Toggle(isOn: $settings.isPCInputMode) {
                                 HStack(spacing: 5) {
@@ -156,7 +154,6 @@ struct NOIRSettingsView: View {
                         .padding(8)
                         .background(Color.cyan.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
 
-                        // حالة الأجهزة المتصلة
                         VStack(alignment: .leading, spacing: 4) {
                             Text("الأجهزة المتصلة حالياً:")
                                 .font(.system(size: 9.5, weight: .bold))
@@ -184,7 +181,7 @@ struct AddAppSheetView: View {
     @State private var url = ""
     @State private var selectedIcon = "globe"
 
-    let icons = ["globe", "play.rectangle.fill", "gamecontroller.fill", "tv.fill", "sparkles", "music.note", "bubble.left.fill", "bolt.fill"]
+    let icons = ["globe", "play.rectangle.fill", "gamecontroller.fill", "tv.fill", "sparkles", "music.note", "bubble.left.fill", "desktopcomputer"]
 
     var body: some View {
         VStack(spacing: 10) {
