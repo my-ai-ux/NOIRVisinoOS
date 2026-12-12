@@ -29,49 +29,47 @@ struct ContentView: View {
         SpatialAppModel(title: "X", icon: "bubble.left.and.bubble.right.fill", url: "https://x.com")
     ]
 
-    @State private var activeApp: SpatialAppModel?
+    @State private var openWindows: [SpatialAppModel] = []
     @State private var isStereoMode: Bool = true
+    @State private var cinemaMode: Bool = false
     @State private var recenterTrigger: Bool = false
     @State private var currentFPS: Int = 120
+    @State private var ipdSpacing: CGFloat = 4.0 // المسافة بين العدستين
 
     var body: some View {
         ZStack {
+            Color.black.ignoresSafeArea()
+
             if isStereoMode {
-                HStack(spacing: 2) {
-                    EyeViewport(
-                        handTracker: handTracker,
-                        voiceManager: voiceManager,
-                        apps: apps,
-                        activeApp: $activeApp,
-                        recenterTrigger: $recenterTrigger,
-                        currentFPS: $currentFPS
-                    )
-                    EyeViewport(
-                        handTracker: handTracker,
-                        voiceManager: voiceManager,
-                        apps: apps,
-                        activeApp: $activeApp,
-                        recenterTrigger: $recenterTrigger,
-                        currentFPS: $currentFPS
-                    )
+                HStack(spacing: ipdSpacing) {
+                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, apps: apps, openWindows: $openWindows, recenterTrigger: $recenterTrigger, cinemaMode: $cinemaMode, currentFPS: $currentFPS)
+                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, apps: apps, openWindows: $openWindows, recenterTrigger: $recenterTrigger, cinemaMode: $cinemaMode, currentFPS: $currentFPS)
                 }
-                .background(Color.black)
+                .padding(.horizontal, ipdSpacing / 2)
                 .ignoresSafeArea()
             } else {
-                EyeViewport(
-                    handTracker: handTracker,
-                    voiceManager: voiceManager,
-                    apps: apps,
-                    activeApp: $activeApp,
-                    recenterTrigger: $recenterTrigger,
-                    currentFPS: $currentFPS
-                )
-                .ignoresSafeArea()
+                EyeViewport(handTracker: handTracker, voiceManager: voiceManager, apps: apps, openWindows: $openWindows, recenterTrigger: $recenterTrigger, cinemaMode: $cinemaMode, currentFPS: $currentFPS)
+                    .ignoresSafeArea()
             }
 
-            // زر تبديل وضع النظارة (مقسوم) / الشاشة الكاملة
+            // أزرار التحكم بالعدسات ووضع النظارة في الزاوية العلوية
             VStack {
                 HStack {
+                    if isStereoMode {
+                        HStack(spacing: 6) {
+                            Button(action: { ipdSpacing = max(0, ipdSpacing - 4) }) {
+                                Image(systemName: "minus.magnifyingglass").foregroundColor(.white)
+                            }
+                            Text("IPD").font(.system(size: 9, weight: .bold)).foregroundColor(.white)
+                            Button(action: { ipdSpacing = min(40, ipdSpacing + 4) }) {
+                                Image(systemName: "plus.magnifyingglass").foregroundColor(.white)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.leading, 16)
+                    }
                     Spacer()
                     Button(action: { isStereoMode.toggle() }) {
                         Image(systemName: isStereoMode ? "eyeglasses" : "iphone")
@@ -81,15 +79,14 @@ struct ContentView: View {
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     .padding(.trailing, 16)
-                    .padding(.top, 12)
                 }
+                .padding(.top, 12)
                 Spacer()
             }
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
             setupVoiceCommands()
-            // تشغيل الاستماع المستمر تلقائياً (ينتظر كلمة: NOIR شغل)
             voiceManager.requestPermissionsAndStart()
         }
         .onChange(of: handTracker.pinchJustTriggered) { _, clicked in
@@ -103,33 +100,38 @@ struct ContentView: View {
         voiceManager.onCommandExecuted = { action in
             switch action {
             case .openApp(let name):
-                if let found = apps.first(where: { $0.title.lowercased() == name.lowercased() }) {
-                    activeApp = found
+                if let found = apps.first(where: { $0.title.lowercased() == name.lowercased() }),
+                   !openWindows.contains(where: { $0.title == found.title }) {
+                    openWindows.append(found)
                 }
             case .searchWeb(let query):
                 if let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                    activeApp = SpatialAppModel(
-                        title: "بحث",
-                        icon: "magnifyingglass",
-                        url: "https://www.google.com/search?q=\(encoded)"
-                    )
+                    openWindows.append(SpatialAppModel(title: "بحث", icon: "magnifyingglass", url: "https://www.google.com/search?q=\(encoded)"))
                 }
+            case .toggleCinema(let enabled):
+                cinemaMode = enabled
             case .closeAll:
-                activeApp = nil
+                openWindows.removeAll()
             case .recenterWindows:
                 recenterTrigger.toggle()
             }
         }
     }
 
-    private func handleHandPinch(at normalizedPoint: CGPoint) {
-        // إذا ضم المستخدم أصابعه في منطقة الشريط السفلي يفتح أو يبدل التطبيقات
-        if normalizedPoint.y > 0.78 {
-            let totalButtons = apps.count + 1 // +1 لزر التوسيط
-            let index = Int(normalizedPoint.x * CGFloat(totalButtons))
+    private func handleHandPinch(at point: CGPoint) {
+        if point.y > 0.78 {
+            let total = apps.count + 2
+            let index = Int(point.x * CGFloat(total))
             if index >= 0 && index < apps.count {
-                activeApp = (activeApp?.id == apps[index].id) ? nil : apps[index]
+                let app = apps[index]
+                if openWindows.contains(where: { $0.title == app.title }) {
+                    openWindows.removeAll(where: { $0.title == app.title })
+                } else if openWindows.count < 3 {
+                    openWindows.append(app)
+                }
             } else if index == apps.count {
+                cinemaMode.toggle()
+            } else if index == apps.count + 1 {
                 recenterTrigger.toggle()
             }
         }
