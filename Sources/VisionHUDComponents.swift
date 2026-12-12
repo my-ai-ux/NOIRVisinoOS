@@ -7,7 +7,17 @@ struct EyeViewport: View {
     @Binding var openWindows: [SpatialAppModel]
     @Binding var recenterTrigger: Bool
     @Binding var cinemaMode: Bool
+    @Binding var headLockMode: Bool
     @Binding var currentFPS: Int
+
+    private var thermalLabel: String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: return "بارد"
+        case .fair: return "دافئ"
+        case .serious, .critical: return "حار"
+        @unknown default: return "طبيعي"
+        }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -17,16 +27,17 @@ struct EyeViewport: View {
                     openWindows: $openWindows,
                     recenterTrigger: $recenterTrigger,
                     cinemaMode: $cinemaMode,
+                    headLockMode: $headLockMode,
                     currentFPS: $currentFPS
                 )
 
-                // الشريط العلوي
+                // الشريط العلوي (FPS + الحرارة + المساعد الصوتي)
                 VStack {
                     HStack(spacing: 8) {
                         HStack(spacing: 4) {
                             Circle().fill(Color.green).frame(width: 6, height: 6)
-                            Text("\(currentFPS)Hz")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            Text("\(currentFPS)Hz • \(thermalLabel)")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                                 .foregroundColor(.white)
                         }
                         .padding(.horizontal, 9)
@@ -38,7 +49,7 @@ struct EyeViewport: View {
                                 Image(systemName: voiceManager.isWakeActive ? "waveform.circle.fill" : "mic.fill")
                                     .foregroundColor(voiceManager.isWakeActive ? .purple : .white)
                                 Text(voiceManager.assistantStatus)
-                                    .font(.system(size: 10, weight: .medium))
+                                    .font(.system(size: 9.5, weight: .medium))
                                     .foregroundColor(.white)
                                     .lineLimit(1)
                             }
@@ -54,7 +65,7 @@ struct EyeViewport: View {
                 // شريط تطبيقات visionOS السفلي
                 VStack {
                     Spacer()
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         ForEach(apps) { app in
                             let isOpen = openWindows.contains(where: { $0.title == app.title })
                             Button(action: {
@@ -68,12 +79,12 @@ struct EyeViewport: View {
                             }) {
                                 VStack(spacing: 3) {
                                     Image(systemName: app.icon)
-                                        .font(.system(size: 15, weight: .semibold))
+                                        .font(.system(size: 14, weight: .semibold))
                                         .foregroundColor(.white)
-                                        .frame(width: 34, height: 34)
+                                        .frame(width: 32, height: 32)
                                         .background(isOpen ? Color.purple.opacity(0.85) : Color.white.opacity(0.15), in: Circle())
                                     Text(app.title)
-                                        .font(.system(size: 8, weight: .semibold))
+                                        .font(.system(size: 7.5, weight: .semibold))
                                         .foregroundColor(.white)
                                 }
                             }
@@ -83,12 +94,29 @@ struct EyeViewport: View {
                         Button(action: { cinemaMode.toggle() }) {
                             VStack(spacing: 3) {
                                 Image(systemName: cinemaMode ? "film.fill" : "film")
-                                    .font(.system(size: 15, weight: .semibold))
+                                    .font(.system(size: 14, weight: .semibold))
                                     .foregroundColor(.white)
-                                    .frame(width: 34, height: 34)
+                                    .frame(width: 32, height: 32)
                                     .background(cinemaMode ? Color.purple : Color.white.opacity(0.15), in: Circle())
                                 Text("سينما")
-                                    .font(.system(size: 8, weight: .semibold))
+                                    .font(.system(size: 7.5, weight: .semibold))
+                                    .foregroundColor(.white)
+                            }
+                        }
+
+                        // زر قفل التتبع (تتبع الرأس / تثبيت بالغرفة)
+                        Button(action: {
+                            headLockMode.toggle()
+                            recenterTrigger.toggle()
+                        }) {
+                            VStack(spacing: 3) {
+                                Image(systemName: headLockMode ? "lock.fill" : "lock.open.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 32, height: 32)
+                                    .background(headLockMode ? Color.purple : Color.white.opacity(0.15), in: Circle())
+                                Text(headLockMode ? "يتبعك" : "ثابت")
+                                    .font(.system(size: 7.5, weight: .semibold))
                                     .foregroundColor(.white)
                             }
                         }
@@ -97,17 +125,17 @@ struct EyeViewport: View {
                         Button(action: { recenterTrigger.toggle() }) {
                             VStack(spacing: 3) {
                                 Image(systemName: "viewfinder")
-                                    .font(.system(size: 15, weight: .semibold))
+                                    .font(.system(size: 14, weight: .semibold))
                                     .foregroundColor(.white)
-                                    .frame(width: 34, height: 34)
+                                    .frame(width: 32, height: 32)
                                     .background(Color.white.opacity(0.15), in: Circle())
                                 Text("توسيط")
-                                    .font(.system(size: 8, weight: .semibold))
+                                    .font(.system(size: 7.5, weight: .semibold))
                                     .foregroundColor(.white)
                             }
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background(.ultraThinMaterial, in: Capsule())
                     .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 0.8))
