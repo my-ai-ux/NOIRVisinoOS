@@ -27,13 +27,17 @@ class SystemSettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("noir_vision_prefs", Context.MODE_PRIVATE)
 
     var customApps: MutableList<SpatialApp> = loadApps()
-    var isDarkTheme: Boolean = true // true = داكن فحمي، false = أبيض زجاجي
+    var isDarkTheme: Boolean = true
     var currentEnv: VirtualEnv = VirtualEnv.PASSTHROUGH
     var isSoundMuted: Boolean = false
-    var isWorldLocked: Boolean = true // true = ثابت بالغرفة، false = يتبع الرأس
+    var isWorldLocked: Boolean = true
     var hideAllHUD: Boolean = false
     var windowWidth: Int = 720
     var windowHeight: Int = 450
+
+    var glyphMode: String = "AUTO" // AUTO, SONY, XBOX
+    var isMaxPerformance: Boolean = false
+    var isPCMode: Boolean = true
 
     private var audioTrack: AudioTrack? = null
     @Volatile private var isAudioRunning = false
