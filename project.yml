@@ -1,0 +1,29 @@
+name: NOIRVisionOS
+options:
+  bundleIdPrefix: com.noir
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  NOIRVisionOS:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: NOIR Vision
+        UILaunchScreen: {}
+        CADisableMinimumFrameRateOnPhone: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: "مطلوب لتشغيل الواقع المختلط وتتبع اليدين في الفضاء"
+        NSMicrophoneUsageDescription: "مطلوب للمساعد الصوتي NOIR"
+        NSSpeechRecognitionUsageDescription: "مطلوب لفهم الأوامر الصوتية للتحكم بالنظام"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.noir.visionos
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        GCC_OPTIMIZATION_LEVEL: "3"
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
