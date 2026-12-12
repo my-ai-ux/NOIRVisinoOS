@@ -1,4 +1,4 @@
-name: Build Complete NOIR Vision OS (iOS + Android)
+name: Build NOIR Vision OS (Root iOS + Android)
 
 on:
   push:
@@ -13,7 +13,6 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate App Icon & Xcode Project
-        working-directory: ios
         run: |
           mkdir -p Assets.xcassets/AppIcon.appiconset
           python3 -c '
@@ -32,7 +31,6 @@ jobs:
           EOF
           xcodegen generate
       - name: Build Unsigned IPA
-        working-directory: ios
         run: |
           xcodebuild archive \
             -project NOIRVisionOS.xcodeproj \
@@ -49,7 +47,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: NOIRVisionOS-iOS-IPA
-          path: ios/build/NOIRVisionOS-iOS.ipa
+          path: build/NOIRVisionOS-iOS.ipa
 
   build-android:
     runs-on: ubuntu-latest
