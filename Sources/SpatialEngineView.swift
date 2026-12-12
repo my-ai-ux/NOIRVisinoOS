@@ -5,8 +5,9 @@ import WebKit
 
 struct SpatialEngineView: UIViewRepresentable {
     @ObservedObject var handTracker: HandTrackingManager
-    @Binding var activeApp: SpatialAppModel?
+    @Binding var openWindows: [SpatialAppModel]
     @Binding var recenterTrigger: Bool
+    @Binding var cinemaMode: Bool
     @Binding var currentFPS: Int
 
     func makeUIView(context: Context) -> ARSCNView {
@@ -14,7 +15,6 @@ struct SpatialEngineView: UIViewRepresentable {
         arView.session.delegate = context.coordinator
         arView.delegate = context.coordinator
 
-        // تفعيل أقصى معدل إطارات تدعمه الشاشة (120Hz / 144Hz)
         let maxFPS = UIScreen.main.maximumFramesPerSecond
         arView.preferredFramesPerSecond = max(maxFPS, 120)
         arView.antialiasingMode = .multisampling4X
@@ -22,9 +22,6 @@ struct SpatialEngineView: UIViewRepresentable {
 
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = [.horizontal, .vertical]
-        if ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentationWithDepth) {
-            config.frameSemantics.insert(.personSegmentationWithDepth)
-        }
         arView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
 
         context.coordinator.arView = arView
@@ -32,7 +29,10 @@ struct SpatialEngineView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ARSCNView, context: Context) {
-        context.coordinator.updateSpatialWindow(for: activeApp, recenter: recenterTrigger)
+        context.coordinator.syncWindows(openWindows, recenter: recenterTrigger, cinema: cinemaMode)
+        if abs(handTracker.scrollDeltaY) > 2 {
+            context.coordinator.scrollActiveWebViews(by: handTracker.scrollDeltaY)
+        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -43,8 +43,9 @@ struct SpatialEngineView: UIViewRepresentable {
         let handTracker: HandTrackingManager
         @Binding var currentFPS: Int
         weak var arView: ARSCNView?
-        private var windowNode: SCNNode?
-        private var currentAppID: UUID?
+        private var windowNodes: [UUID: SCNNode] = [:]
+        private var webViews: [UUID: WKWebView] = [:]
+        private var cinemaSphere: SCNNode?
         private var frameCount = 0
         private var lastFPSTime = CACurrentMediaTime()
 
@@ -62,57 +63,86 @@ struct SpatialEngineView: UIViewRepresentable {
                 lastFPSTime = now
                 DispatchQueue.main.async { self.currentFPS = fps }
             }
-
-            // تتبع اليد كل إطارين لتوفير طاقة المعالج للـ 120Hz
             if frameCount % 2 == 0 {
                 handTracker.processFrame(frame.capturedImage)
             }
         }
 
-        func updateSpatialWindow(for app: SpatialAppModel?, recenter: Bool) {
+        func scrollActiveWebViews(by deltaY: CGFloat) {
+            for (_, webView) in webViews {
+                let currentOffset = webView.scrollView.contentOffset
+                let newY = max(0, currentOffset.y - deltaY)
+                webView.scrollView.setContentOffset(CGPoint(x: currentOffset.x, y: newY), animated: false)
+            }
+        }
+
+        func syncWindows(_ apps: [SpatialAppModel], recenter: Bool, cinema: Bool) {
             guard let arView = arView else { return }
 
-            guard let app = app else {
-                windowNode?.removeFromParentNode()
-                windowNode = nil
-                currentAppID = nil
-                return
+            // 1. إدارة وضع السينما (تعتيم الغرفة)
+            if cinema && cinemaSphere == nil {
+                let sphere = SCNSphere(radius: 3.0)
+                let mat = SCNMaterial()
+                mat.diffuse.contents = UIColor.black.withAlphaComponent(0.82)
+                mat.isDoubleSided = true
+                sphere.materials = [mat]
+                let node = SCNNode(geometry: sphere)
+                arView.scene.rootNode.addChildNode(node)
+                cinemaSphere = node
+            } else if !cinema, let existing = cinemaSphere {
+                existing.removeFromParentNode()
+                cinemaSphere = nil
             }
 
-            if currentAppID != app.id || recenter || windowNode == nil {
-                windowNode?.removeFromParentNode()
-                currentAppID = app.id
+            // 2. حذف النوافذ المغلقة
+            let activeIDs = Set(apps.map { $0.id })
+            for (id, node) in windowNodes where !activeIDs.contains(id) {
+                node.removeFromParentNode()
+                windowNodes.removeValue(forKey: id)
+                webViews.removeValue(forKey: id)
+            }
 
-                // إنشاء نافذة 3D زجاجية حقيقية تطفو في الغرفة
-                let plane = SCNPlane(width: 0.68, height: 0.42)
-                plane.cornerRadius = 0.035
+            if recenter {
+                windowNodes.values.forEach { $0.removeFromParentNode() }
+                windowNodes.removeAll()
+            }
 
-                let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 640))
-                if let url = URL(string: app.url) {
-                    webView.load(URLRequest(url: url))
+            // 3. توزيع النوافذ في قوس دائري حول المستخدم (مثل Apple Vision Pro)
+            let offsets: [Float] = [0.0, -0.75, 0.75]
+            for (index, app) in apps.enumerated() {
+                if windowNodes[app.id] == nil {
+                    let scale: CGFloat = cinema ? 1.35 : 1.0
+                    let plane = SCNPlane(width: 0.65 * scale, height: 0.40 * scale)
+                    plane.cornerRadius = 0.03
+
+                    let webView = webViews[app.id] ?? {
+                        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 640))
+                        if let url = URL(string: app.url) { wv.load(URLRequest(url: url)) }
+                        webViews[app.id] = wv
+                        return wv
+                    }()
+
+                    let mat = SCNMaterial()
+                    mat.diffuse.contents = webView
+                    mat.isDoubleSided = true
+                    mat.lightingModel = .constant
+                    plane.materials = [mat]
+
+                    let node = SCNNode(geometry: plane)
+                    if let camTransform = arView.session.currentFrame?.camera.transform {
+                        var trans = matrix_identity_float4x4
+                        let xOffset = index < offsets.count ? offsets[index] : 0
+                        trans.columns.3.x = xOffset
+                        trans.columns.3.z = -0.95
+                        node.simdTransform = simd_mul(camTransform, trans)
+                        node.eulerAngles.x = 0
+                        node.eulerAngles.z = 0
+                        node.eulerAngles.y -= xOffset * 0.45 // انحناء خفيف نحو عين المستخدم
+                    }
+
+                    arView.scene.rootNode.addChildNode(node)
+                    windowNodes[app.id] = node
                 }
-
-                let material = SCNMaterial()
-                material.diffuse.contents = webView
-                material.isDoubleSided = true
-                material.lightingModel = .constant
-                plane.materials = [material]
-
-                let node = SCNNode(geometry: plane)
-
-                // وضع النافذة أمام نظر المستخدم بـ 0.95 متر وتثبيتها بالفضاء
-                if let cameraTransform = arView.session.currentFrame?.camera.transform {
-                    var translation = matrix_identity_float4x4
-                    translation.columns.3.z = -0.95
-                    let finalTransform = simd_mul(cameraTransform, translation)
-                    node.simdTransform = finalTransform
-                    // توجيه النافذة نحو المستخدم أفقياً
-                    node.eulerAngles.x = 0
-                    node.eulerAngles.z = 0
-                }
-
-                arView.scene.rootNode.addChildNode(node)
-                self.windowNode = node
             }
         }
     }
