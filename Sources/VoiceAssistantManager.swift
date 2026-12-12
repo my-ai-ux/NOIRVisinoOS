@@ -19,6 +19,7 @@ class VoiceAssistantManager: ObservableObject {
         case openApp(String)
         case searchWeb(String)
         case toggleCinema(Bool)
+        case toggleHeadLock(Bool)
         case closeAll
         case recenterWindows
     }
@@ -42,7 +43,8 @@ class VoiceAssistantManager: ObservableObject {
     func startContinuousListening() {
         stopListening()
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
+        // mixWithOthers يمنع يوتيوب من إيقاف المايك والعكس
+        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
         try? session.setActive(true, options: .notifyOthersOnDeactivation)
 
         recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
@@ -119,7 +121,11 @@ class VoiceAssistantManager: ObservableObject {
             execute(.openApp("X"), reply: "تم فتح منصة إكس")
         } else if text.contains("سينما") {
             let enable = !text.contains("الغ") && !text.contains("اطف")
-            execute(.toggleCinema(enable), reply: enable ? "تم تفعيل وضع السينما" : "تم إلغاء وضع السينما")
+            execute(.toggleCinema(enable), reply: enable ? "وضع السينما مفعل" : "تم إلغاء وضع السينما")
+        } else if text.contains("ثبت معي") || text.contains("اتبعني") {
+            execute(.toggleHeadLock(true), reply: "الشاشة تتبع نظرك الآن")
+        } else if text.contains("ثبت بالغرفة") || text.contains("فك التتبع") {
+            execute(.toggleHeadLock(false), reply: "تم تثبيت الشاشة في الغرفة")
         } else if text.contains("سكر") || text.contains("اغلق") {
             execute(.closeAll, reply: "تم إغلاق جميع النوافذ")
         } else if text.contains("رتب") || text.contains("توسيط") {
@@ -128,7 +134,6 @@ class VoiceAssistantManager: ObservableObject {
             let q = text.components(separatedBy: "ابحث عن ").last ?? ""
             if q.count > 2 { execute(.searchWeb(q), reply: "جاري البحث عن \(q)") }
         } else if isFinal && text.count > 4 {
-            // إرسال السؤال الحر إلى سيرفرك NOIR AI
             askNoirServer(prompt: text)
         }
     }
@@ -145,9 +150,7 @@ class VoiceAssistantManager: ObservableObject {
             guard let self = self, let data = data,
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let reply = json["reply"] as? String ?? json["response"] as? String else {
-                DispatchQueue.main.async {
-                    self?.assistantStatus = "NOIR مفعل - أمرك؟"
-                }
+                DispatchQueue.main.async { self?.assistantStatus = "NOIR مفعل - أمرك؟" }
                 return
             }
             DispatchQueue.main.async {
