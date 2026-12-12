@@ -9,7 +9,10 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import org.json.JSONObject
 
 class VoiceAssistantManager(
     private val context: Context,
@@ -45,11 +48,11 @@ class VoiceAssistantManager(
                     override fun onError(error: Int) { restartListening() }
                     override fun onPartialResults(partialResults: Bundle?) {
                         val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        matches?.firstOrNull()?.lowercase()?.let { handleSpeech(it) }
+                        matches?.firstOrNull()?.lowercase()?.let { handleSpeech(it, false) }
                     }
                     override fun onResults(results: Bundle?) {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        matches?.firstOrNull()?.lowercase()?.let { handleSpeech(it) }
+                        matches?.firstOrNull()?.lowercase()?.let { handleSpeech(it, true) }
                         restartListening()
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -65,7 +68,7 @@ class VoiceAssistantManager(
         }
     }
 
-    private fun handleSpeech(text: String) {
+    private fun handleSpeech(text: String, isFinal: Boolean) {
         if (!isWakeActive && (text.contains("noir شغل") || text.contains("نوير شغل"))) {
             isWakeActive = true
             speak("هلا، معك نوير")
@@ -89,9 +92,16 @@ class VoiceAssistantManager(
                 speak("تم فتح المتصفح")
                 onCommand("OPEN_URL", "https://www.google.com")
             }
-            text.contains("ذكاء") || text.contains("ai") -> {
-                speak("تم فتح نوير الذكي")
-                onCommand("OPEN_URL", "https://Noir-agent.duckdns.org")
+            text.contains("العاب") || text.contains("ألعاب") -> {
+                speak("تم فتح الألعاب")
+                onCommand("OPEN_URL", "https://www.xbox.com/play")
+            }
+            text.contains("مطر") || text.contains("سينما") -> {
+                speak("تم تفعيل وضع المطر")
+                onCommand("ENV_RAIN", null)
+            }
+            text.contains("اخف") -> {
+                onCommand("HIDE_HUD", null)
             }
             text.contains("سكر") || text.contains("اغلق") -> {
                 speak("تم إغلاق النوافذ")
@@ -104,7 +114,33 @@ class VoiceAssistantManager(
                     onCommand("OPEN_URL", "https://www.google.com/search?q=$q")
                 }
             }
+            isFinal && text.length > 4 -> askNoirServer(text)
         }
+    }
+
+    private fun askNoirServer(prompt: String) {
+        onStatusUpdate("جاري التفكير...", true)
+        Thread {
+            try {
+                val url = URL("https://Noir-agent.duckdns.org/chat")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.doOutput = true
+                val body = JSONObject().put("message", prompt).toString()
+                conn.outputStream.use { it.write(body.toByteArray()) }
+
+                val response = conn.inputStream.bufferedReader().readText()
+                val json = JSONObject(response)
+                val reply = json.optString("reply", json.optString("response", ""))
+                if (reply.isNotEmpty()) {
+                    handler.post {
+                        onStatusUpdate(reply.take(30), true)
+                        speak(reply)
+                    }
+                }
+            } catch (_: Exception) {}
+        }.start()
     }
 
     private fun restartListening() {
