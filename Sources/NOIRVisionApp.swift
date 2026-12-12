@@ -15,6 +15,7 @@ struct ContentView: View {
     @StateObject private var voiceManager = VoiceAssistantManager()
     @StateObject private var settings = SystemSettingsStore()
     @StateObject private var controllerManager = GameControllerManager()
+    @StateObject private var hwMonitor = DeviceHardwareMonitor()
 
     @State private var openWindows: [SpatialAppModel] = []
     @State private var isStereoMode: Bool = true
@@ -28,13 +29,13 @@ struct ContentView: View {
 
             if isStereoMode {
                 HStack(spacing: ipdSpacing) {
-                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, settings: settings, controllerManager: controllerManager, openWindows: $openWindows, recenterTrigger: $recenterTrigger, currentFPS: $currentFPS)
-                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, settings: settings, controllerManager: controllerManager, openWindows: $openWindows, recenterTrigger: $recenterTrigger, currentFPS: $currentFPS)
+                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, settings: settings, controllerManager: controllerManager, hwMonitor: hwMonitor, openWindows: $openWindows, recenterTrigger: $recenterTrigger, currentFPS: $currentFPS)
+                    EyeViewport(handTracker: handTracker, voiceManager: voiceManager, settings: settings, controllerManager: controllerManager, hwMonitor: hwMonitor, openWindows: $openWindows, recenterTrigger: $recenterTrigger, currentFPS: $currentFPS)
                 }
                 .padding(.horizontal, ipdSpacing / 2)
                 .ignoresSafeArea()
             } else {
-                EyeViewport(handTracker: handTracker, voiceManager: voiceManager, settings: settings, controllerManager: controllerManager, openWindows: $openWindows, recenterTrigger: $recenterTrigger, currentFPS: $currentFPS)
+                EyeViewport(handTracker: handTracker, voiceManager: voiceManager, settings: settings, controllerManager: controllerManager, hwMonitor: hwMonitor, openWindows: $openWindows, recenterTrigger: $recenterTrigger, currentFPS: $currentFPS)
                     .ignoresSafeArea()
             }
 
