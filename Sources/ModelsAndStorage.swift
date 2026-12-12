@@ -5,20 +5,22 @@ struct SpatialAppModel: Identifiable, Codable, Equatable {
     var id = UUID()
     var title: String
     var icon: String
+    var colorHex: String
     var url: String
-    var width: CGFloat = 0.65
-    var height: CGFloat = 0.40
+    var isSettingsWindow: Bool = false
+    var width: CGFloat = 0.68
+    var height: CGFloat = 0.44
 }
 
 enum SystemThemeMode: String, CaseIterable {
-    case charcoalGlass = "داكن فحمي"
-    case frostedLight = "أبيض زجاجي"
+    case ios27DarkGlass = "زجاجي داكن (iOS 27)"
+    case ios27LightGlass = "زجاجي ثلجي"
 
     var surfaceColor: Color {
-        self == .charcoalGlass ? Color(red: 0.11, green: 0.11, blue: 0.14) : Color(red: 0.94, green: 0.95, blue: 0.97)
+        self == .ios27DarkGlass ? Color(red: 0.08, green: 0.08, blue: 0.11) : Color(red: 0.95, green: 0.96, blue: 0.98)
     }
     var textColor: Color {
-        self == .charcoalGlass ? .white : .black
+        self == .ios27DarkGlass ? .white : .black
     }
 }
 
@@ -49,16 +51,15 @@ enum VirtualEnvironment: String, CaseIterable, Identifiable {
 }
 
 class SystemSettingsStore: ObservableObject {
-    @Published var customApps: [SpatialAppModel] {
+    @Published var dockApps: [SpatialAppModel] {
         didSet { saveApps() }
     }
-    @Published var theme: SystemThemeMode = .charcoalGlass
+    @Published var theme: SystemThemeMode = .ios27DarkGlass
     @Published var environment: VirtualEnvironment = .passthrough
     @Published var isSoundMuted: Bool = false
     @Published var isWorldLocked6DoF: Bool = true
     @Published var hideAllHUD: Bool = false
-    @Published var showSettingsWindow: Bool = false
-    @Published var showAddAppModal: Bool = false
+    @Published var showAppLibraryDrawer: Bool = false
     @Published var showVirtualKeyboard: Bool = false
 
     @Published var glyphStyle: ControllerGlyphStyle = .auto
@@ -67,34 +68,40 @@ class SystemSettingsStore: ObservableObject {
     @Published var safetyBoundaryEnabled: Bool = true
     @Published var isWalkingSafetyTriggered: Bool = false
 
+    // مكتبة التطبيقات الجاهزة بضغطة زر بدون كتابة روابط
+    static let builtInLibrary: [SpatialAppModel] = [
+        SpatialAppModel(title: "YouTube", icon: "play.rectangle.fill", colorHex: "#FF0000", url: "https://m.youtube.com"),
+        SpatialAppModel(title: "Safari", icon: "safari.fill", colorHex: "#007AFF", url: "https://www.google.com"),
+        SpatialAppModel(title: "TikTok", icon: "music.note", colorHex: "#111111", url: "https://www.tiktok.com"),
+        SpatialAppModel(title: "X", icon: "bubble.left.fill", colorHex: "#1DA1F2", url: "https://x.com"),
+        SpatialAppModel(title: "Instagram", icon: "camera.fill", colorHex: "#E1306C", url: "https://www.instagram.com"),
+        SpatialAppModel(title: "Netflix", icon: "film.fill", colorHex: "#E50914", url: "https://www.netflix.com"),
+        SpatialAppModel(title: "Shahid", icon: "tv.fill", colorHex: "#00C853", url: "https://shahid.mbc.net"),
+        SpatialAppModel(title: "NOIR AI", icon: "sparkles", colorHex: "#A855F7", url: "https://Noir-agent.duckdns.org"),
+        SpatialAppModel(title: "Xbox Cloud", icon: "gamecontroller.fill", colorHex: "#107C10", url: "https://www.xbox.com/play"),
+        SpatialAppModel(title: "PC Stream", icon: "desktopcomputer", colorHex: "#06B6D4", url: "https://moonlight-stream.org")
+    ]
+
     init() {
-        if let data = UserDefaults.standard.data(forKey: "noir_dock_apps_v3"),
+        if let data = UserDefaults.standard.data(forKey: "noir_ios27_dock_v1"),
            let decoded = try? JSONDecoder().decode([SpatialAppModel].self, from: data) {
-            self.customApps = decoded
+            self.dockApps = decoded
         } else {
-            self.customApps = [
-                SpatialAppModel(title: "Safari", icon: "safari.fill", url: "https://www.google.com"),
-                SpatialAppModel(title: "YouTube", icon: "play.rectangle.fill", url: "https://m.youtube.com"),
-                SpatialAppModel(title: "NOIR AI", icon: "sparkles", url: "https://Noir-agent.duckdns.org"),
-                SpatialAppModel(title: "Cloud Games", icon: "gamecontroller.fill", url: "https://www.xbox.com/play"),
-                SpatialAppModel(title: "PC Stream", icon: "desktopcomputer", url: "https://moonlight-stream.org")
-            ]
+            self.dockApps = Array(Self.builtInLibrary.prefix(5))
         }
     }
 
-    func addApp(title: String, icon: String, url: String) {
-        var cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleanURL.hasPrefix("http") { cleanURL = "https://\(cleanURL)" }
-        customApps.append(SpatialAppModel(title: title, icon: icon, url: cleanURL))
-    }
-
-    func removeApp(_ app: SpatialAppModel) {
-        customApps.removeAll { $0.id == app.id }
+    func toggleAppInDock(_ app: SpatialAppModel) {
+        if let idx = dockApps.firstIndex(where: { $0.title == app.title }) {
+            dockApps.remove(at: idx)
+        } else {
+            dockApps.append(app)
+        }
     }
 
     private func saveApps() {
-        if let encoded = try? JSONEncoder().encode(customApps) {
-            UserDefaults.standard.set(encoded, forKey: "noir_dock_apps_v3")
+        if let encoded = try? JSONEncoder().encode(dockApps) {
+            UserDefaults.standard.set(encoded, forKey: "noir_ios27_dock_v1")
         }
     }
 
@@ -142,5 +149,17 @@ class SoundGenerator {
             engine.stop()
             isPlaying = false
         }
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: hex).scanHexInt64(&int)
+        let r = Double((int >> 16) & 0xFF) / 255.0
+        let g = Double((int >> 8) & 0xFF) / 255.0
+        let b = Double(int & 0xFF) / 255.0
+        self.init(red: r, green: g, blue: b)
     }
 }
